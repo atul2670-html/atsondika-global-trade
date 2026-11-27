@@ -1553,7 +1553,7 @@ export default function ProductsGrid() {
 
                             <button
                               type="button"
-                              onClick={() => deleteProduct && deleteProduct(p.id)}
+                              onClick={() => deleteProduct && deleteProduct(p.id, p.category, title, !p.isSub)}
                               style={{
                                 background: 'rgba(239, 68, 68, 0.12)',
                                 color: '#dc2626',

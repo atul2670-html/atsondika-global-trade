@@ -1219,9 +1219,21 @@ export function AppProvider({ children }) {
                 const map = new Map();
                 const deletedLocal = JSON.parse(localStorage.getItem('deleted_built_in_ids') || '[]');
                 // 1. Put IndexedDB entries first (fallback) if not deleted
-                getReq.result.forEach(p => { if (p && p.id && !deletedLocal.includes(p.id)) map.set(p.id, p); });
+                getReq.result.forEach(p => {
+                  const isDeleted = p && p.id && (
+                    deletedLocal.includes(p.id) ||
+                    (p.isSub !== false && p.parentId && deletedLocal.includes(p.parentId))
+                  );
+                  if (p && p.id && !isDeleted) map.set(p.id, p);
+                });
                 // 2. Put localStorage/current state entries second (takes absolute precedence)
-                prev.forEach(p => { if (p && p.id && !deletedLocal.includes(p.id)) map.set(p.id, p); });
+                prev.forEach(p => {
+                  const isDeleted = p && p.id && (
+                    deletedLocal.includes(p.id) ||
+                    (p.isSub !== false && p.parentId && deletedLocal.includes(p.parentId))
+                  );
+                  if (p && p.id && !isDeleted) map.set(p.id, p);
+                });
                 return sanitizeCustomProductsList(Array.from(map.values()));
               });
             }
@@ -1522,9 +1534,18 @@ export function AppProvider({ children }) {
           setCompaniesList(ensurePrimaryAtsondika(data.companiesList));
         }
 
-        if (Array.isArray(data.customProductsList) && data.customProductsList.length > 0) {
+        if (Array.isArray(data.deletedBuiltInIds)) {
+          setDeletedBuiltInIds(data.deletedBuiltInIds);
+          try { localStorage.setItem('deleted_built_in_ids', JSON.stringify(data.deletedBuiltInIds)); } catch(e) {}
+        }
+
+        if (Array.isArray(data.customProductsList) && (data.customProductsList.length > 0 || serverTs > 0)) {
           setCustomProductsList(prev => {
-            const currentDeleted = new Set(JSON.parse(localStorage.getItem('deleted_built_in_ids') || '[]'));
+            const currentDeleted = new Set(
+              Array.isArray(data.deletedBuiltInIds)
+                ? data.deletedBuiltInIds
+                : JSON.parse(localStorage.getItem('deleted_built_in_ids') || '[]')
+            );
             const map = new Map();
             prev.forEach(p => {
               const isDeleted = p && p.id && (
@@ -1564,6 +1585,21 @@ export function AppProvider({ children }) {
             } catch(e) {}
             return merged;
           });
+        } else if (Array.isArray(data.deletedBuiltInIds) && data.deletedBuiltInIds.length > 0) {
+          // Firebase omits empty arrays ([] -> undefined); still purge any locally cached items listed in deletedBuiltInIds
+          const currentDeleted = new Set(data.deletedBuiltInIds);
+          setCustomProductsList(prev => {
+            const filtered = prev.filter(p => !(p && p.id && (
+              currentDeleted.has(p.id) ||
+              (p.isSub !== false && p.parentId && currentDeleted.has(p.parentId)) ||
+              (p.isSub !== false && !p.isCustom && currentDeleted.has(p.category))
+            )));
+            if (filtered.length !== prev.length) {
+              try { localStorage.setItem('custom_added_products_v8', JSON.stringify(filtered)); } catch(e) {}
+              return filtered;
+            }
+            return prev;
+          });
         }
 
         if (data.photoOverrides && typeof data.photoOverrides === 'object') {
@@ -1574,7 +1610,6 @@ export function AppProvider({ children }) {
           });
         }
 
-        if (Array.isArray(data.deletedBuiltInIds)) setDeletedBuiltInIds(data.deletedBuiltInIds);
         if (Array.isArray(data.branchesList)) setBranchesList(data.branchesList);
         if (Array.isArray(data.certificatesList)) setCertificatesList(data.certificatesList);
         if (Array.isArray(data.engineeringMachinesList)) setEngineeringMachinesList(data.engineeringMachinesList);
@@ -1680,10 +1715,20 @@ export function AppProvider({ children }) {
         const pushedTs = Number(pushedData.updatedAt) || 0;
         if (pushedTs >= lastServerUpdate.current) {
           if (pushedTs > 0) lastServerUpdate.current = pushedTs;
-          if (Array.isArray(pushedData.customProductsList) && pushedData.customProductsList.length > 0) {
-            setCustomProductsList(sanitizeCustomProductsList(pushedData.customProductsList));
+          if (Array.isArray(pushedData.deletedBuiltInIds)) {
+            setDeletedBuiltInIds(pushedData.deletedBuiltInIds);
+            try { localStorage.setItem('deleted_built_in_ids', JSON.stringify(pushedData.deletedBuiltInIds)); } catch(e) {}
           }
-          if (Array.isArray(pushedData.merchantProductsList) && pushedData.merchantProductsList.length > 0) {
+          if (Array.isArray(pushedData.customProductsList) && (pushedData.customProductsList.length > 0 || Array.isArray(pushedData.deletedBuiltInIds))) {
+            const pushedDeletedSet = new Set(
+              Array.isArray(pushedData.deletedBuiltInIds)
+                ? pushedData.deletedBuiltInIds
+                : JSON.parse(localStorage.getItem('deleted_built_in_ids') || '[]')
+            );
+            const filteredPushProducts = pushedData.customProductsList.filter(p => p && p.id && !pushedDeletedSet.has(p.id));
+            setCustomProductsList(sanitizeCustomProductsList(filteredPushProducts));
+          }
+          if (Array.isArray(pushedData.merchantProductsList) && (pushedData.merchantProductsList.length > 0 || Array.isArray(pushedData.deletedBuiltInIds))) {
             setMerchantProductsList(pushedData.merchantProductsList);
           }
           if (pushedData.heroBanner && typeof pushedData.heroBanner === 'object') {
@@ -2001,10 +2046,12 @@ export function AppProvider({ children }) {
     }
 
     // Un-delete from deletedBuiltInIds if this ID or category was previously marked as deleted
+    let nextDeletedForSync = deletedBuiltInIds;
     if (deletedBuiltInIds && deletedBuiltInIds.length > 0) {
       const keysToUnDelete = new Set([String(dataToSave.id), String(dataToSave.category)]);
       if (deletedBuiltInIds.some(d => keysToUnDelete.has(String(d)))) {
         const updatedDeleted = deletedBuiltInIds.filter(d => !keysToUnDelete.has(String(d)));
+        nextDeletedForSync = updatedDeleted;
         setDeletedBuiltInIds(updatedDeleted);
         try { localStorage.setItem('deleted_built_in_ids', JSON.stringify(updatedDeleted)); } catch(e) {}
       }
@@ -2073,7 +2120,7 @@ export function AppProvider({ children }) {
       try { localStorage.setItem('site_merchant_products_v1', JSON.stringify(nextMerchantProds)); } catch(e) {}
     }
 
-    syncToServer({ customProductsList: nextProductsList, merchantProductsList: nextMerchantProds });
+    syncToServer({ customProductsList: nextProductsList, merchantProductsList: nextMerchantProds, deletedBuiltInIds: nextDeletedForSync });
 
     if (isSellerSubmission) {
       if (dataToSave.approvalStatus === 'approved') {
@@ -2132,53 +2179,100 @@ export function AppProvider({ children }) {
 
   const deleteProduct = (id, categoryCode, categoryName, isMainCategory) => {
     verifyAdminAccess(() => {
-      if (confirm(`🗑️ Are you sure you want to delete "${categoryName}"?`)) {
-        // 1. Mark as deleted in built-in registry ONLY for built-ins
+      const targetProd = (customProductsList || []).find(p => p && p.id === id)
+        || (initialProductsData || []).find(p => p && p.id === id);
+      const resolvedName = categoryName
+        || targetProd?.names?.[currentLang]
+        || targetProd?.names?.en
+        || targetProd?.names?.gu
+        || targetProd?.name
+        || categoryCode
+        || id
+        || 'Product';
+      const resolvedCategoryCode = categoryCode || targetProd?.category;
+      const resolvedIsMain = isMainCategory !== undefined
+        ? Boolean(isMainCategory)
+        : (targetProd ? !targetProd.isSub : false);
+
+      if (confirm(`🗑️ Are you sure you want to delete "${resolvedName}"?`)) {
+        // 1. Mark deleted IDs (and built-in category slugs ONLY when deleting a main category)
         const builtInCatSlugs = new Set(['agro', 'dairy', 'textiles', 'garments', 'industrial', 'new_machinery', 'used_machinery', 'packaging']);
         const builtInProductIds = new Set((initialProductsData || []).map(p => p.id));
 
-        let nextDeleted = [...deletedBuiltInIds];
-        if (id && (builtInProductIds.has(id) || builtInCatSlugs.has(id)) && !nextDeleted.includes(id)) {
-          nextDeleted.push(id);
-        }
-        if (categoryCode && builtInCatSlugs.has(categoryCode) && !nextDeleted.includes(categoryCode)) {
-          nextDeleted.push(categoryCode);
+        const nextDeletedSet = new Set(deletedBuiltInIds || []);
+        const removedIds = new Set();
+        if (id) {
+          removedIds.add(id);
+          nextDeletedSet.add(id);
         }
 
-        // Also mark ALL built-in sub-products under this category in built-in data as deleted
-        const catTitle = (categoryName || '').replace(/[\u{1F300}-\u{1F9FF}]/gu, '').trim().toLowerCase();
-        (initialProductsData || []).forEach(bp => {
-          if (!bp) return;
-          const bpTitle = (bp.names?.en || bp.names?.gu || bp.name || '').replace(/[\u{1F300}-\u{1F9FF}]/gu, '').trim().toLowerCase();
-          const matchesCat = (categoryCode && bp.category === categoryCode) ||
-                             (id && (bp.parentId === id || bp.category === id)) ||
-                             (categoryCode && bp.parentId === categoryCode) ||
-                             (catTitle && (bpTitle === catTitle || bp.category === catTitle));
-          if (bp.id === id || matchesCat) {
-            if (bp.id && builtInProductIds.has(bp.id) && !nextDeleted.includes(bp.id)) nextDeleted.push(bp.id);
-            if (bp.category && builtInCatSlugs.has(bp.category) && !nextDeleted.includes(bp.category)) nextDeleted.push(bp.category);
+        if (resolvedIsMain) {
+          if (resolvedCategoryCode && builtInCatSlugs.has(resolvedCategoryCode)) {
+            nextDeletedSet.add(resolvedCategoryCode);
           }
+
+          // Also mark ALL built-in sub-products under this main category as deleted
+          const catTitle = (resolvedName || '').replace(/[\u{1F300}-\u{1F9FF}]/gu, '').trim().toLowerCase();
+          (initialProductsData || []).forEach(bp => {
+            if (!bp) return;
+            const bpTitle = (bp.names?.en || bp.names?.gu || bp.name || '').replace(/[\u{1F300}-\u{1F9FF}]/gu, '').trim().toLowerCase();
+            const matchesCat = (resolvedCategoryCode && bp.category === resolvedCategoryCode) ||
+                               (id && (bp.parentId === id || bp.category === id)) ||
+                               (resolvedCategoryCode && bp.parentId === resolvedCategoryCode) ||
+                               (catTitle && (bpTitle === catTitle || bp.category === catTitle));
+            if (bp.id === id || matchesCat) {
+              if (bp.id && builtInProductIds.has(bp.id)) {
+                nextDeletedSet.add(bp.id);
+                removedIds.add(bp.id);
+              }
+              if (bp.category && builtInCatSlugs.has(bp.category)) {
+                nextDeletedSet.add(bp.category);
+              }
+            }
+          });
+        }
+
+        const targetCompId = targetProd?.companyId || activeCompanyId || 'comp_1';
+        const catTitleClean = (resolvedName || '').replace(/[\u{1F300}-\u{1F9FF}]/gu, '').trim().toLowerCase();
+
+        // 2. ALWAYS purge deleted item(s) from custom products list (sub-products AND main categories)
+        const nextProducts = (customProductsList || []).filter(p => {
+          if (!p) return false;
+          if (id && p.id === id) {
+            removedIds.add(p.id);
+            return false;
+          }
+          if (nextDeletedSet.has(p.id)) {
+            removedIds.add(p.id);
+            return false;
+          }
+          if (resolvedIsMain) {
+            const pCompId = p.companyId || 'comp_1';
+            const sameCompany = pCompId === targetCompId;
+            const pTitle = (p.names?.en || p.names?.gu || p.name || '').replace(/[\u{1F300}-\u{1F9FF}]/gu, '').trim().toLowerCase();
+            const matchesByCodeOrParent = (resolvedCategoryCode && (p.category === resolvedCategoryCode || p.parentId === resolvedCategoryCode)) ||
+                                          (id && (p.category === id || p.parentId === id));
+            const matchesByTitle = catTitleClean && pTitle === catTitleClean && !p.isSub;
+            if (sameCompany && (matchesByCodeOrParent || matchesByTitle)) {
+              removedIds.add(p.id);
+              nextDeletedSet.add(p.id);
+              return false;
+            }
+          }
+          return true;
         });
 
+        const nextDeleted = Array.from(nextDeletedSet);
         setDeletedBuiltInIds(nextDeleted);
         try { localStorage.setItem('deleted_built_in_ids', JSON.stringify(nextDeleted)); } catch(e) {}
 
-        // 2. Remove photo overrides for deleted IDs
+        // 3. Remove photo overrides for all deleted IDs
         let nextPhotoOverrides = { ...photoOverrides };
+        removedIds.forEach(dId => { delete nextPhotoOverrides[dId]; });
         nextDeleted.forEach(dId => { delete nextPhotoOverrides[dId]; });
         setPhotoOverrides(nextPhotoOverrides);
         try { localStorage.setItem('site_product_photo_overrides_v1', JSON.stringify(nextPhotoOverrides)); } catch(e) {}
 
-        // 3. ALWAYS purge from custom products list
-        const nextProducts = customProductsList.filter(p => {
-          if (!p) return false;
-          if (nextDeleted.includes(p.id)) return false;
-          if (isMainCategory) {
-            const pTitle = (p.names?.en || p.names?.gu || p.name || '').replace(/[\u{1F300}-\u{1F9FF}]/gu, '').trim().toLowerCase();
-            if (p.category === categoryCode || p.category === id || p.parentId === id || p.parentId === categoryCode || (catTitle && pTitle === catTitle)) return false;
-          }
-          return true;
-        });
         setCustomProductsList(nextProducts);
         try {
           localStorage.setItem('custom_added_products_v8', JSON.stringify(nextProducts));
@@ -2186,6 +2280,13 @@ export function AppProvider({ children }) {
           localStorage.setItem('custom_added_products_v7', JSON.stringify(nextProducts));
           localStorage.setItem('custom_added_products_v6', JSON.stringify(nextProducts));
         } catch(e) {}
+
+        // Also purge from merchantProductsList if present
+        const nextMerchantProds = (merchantProductsList || []).filter(p => p && !removedIds.has(p.id) && !nextDeletedSet.has(p.id));
+        if (nextMerchantProds.length !== (merchantProductsList || []).length) {
+          setMerchantProductsList(nextMerchantProds);
+          try { localStorage.setItem('site_merchant_products_v1', JSON.stringify(nextMerchantProds)); } catch(e) {}
+        }
 
         // 4. Overwrite IndexedDB immediately to prevent zombie restoration on page reload
         try {
@@ -2209,6 +2310,7 @@ export function AppProvider({ children }) {
           deletedBuiltInIds: nextDeleted,
           customProductsList: nextProducts,
           photoOverrides: nextPhotoOverrides,
+          merchantProductsList: nextMerchantProds,
           updatedAt: Date.now()
         });
 
@@ -2218,16 +2320,16 @@ export function AppProvider({ children }) {
         try {
           realtimeEngine.broadcast('PRODUCT_UPDATE', {
             productId: id,
-            productName: categoryName
+            productName: resolvedName
           });
         } catch(e) {}
 
         // If a Main Category Tab was deleted, switch to 'all' tab
-        if (isMainCategory && (currentCategory === categoryCode || currentCategory === id)) {
+        if (resolvedIsMain && (currentCategory === resolvedCategoryCode || currentCategory === id)) {
           setCurrentCategory('all');
         }
 
-        alert(`✅ "${categoryName}" deleted successfully!`);
+        alert(`✅ "${resolvedName}" deleted successfully!`);
       }
     });
   };

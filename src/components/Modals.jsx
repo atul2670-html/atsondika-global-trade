@@ -6738,7 +6738,7 @@ export default function Modals() {
               <div>
                 <form onSubmit={(e) => {
                   e.preventDefault();
-                  if (!nameGu || !hsCode) {
+                  if ((!nameGu && !nameEn) || !hsCode) {
                     alert("⚠️ Product Name and International HS Code are mandatory!");
                     return;
                   }
