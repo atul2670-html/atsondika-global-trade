@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useMemo 
 import { initialProductsData, defaultBranchOffices, defaultCertificates, defaultEngineeringMachines, translations, defaultCompanyProfiles, seaFreightPorts, airCargoRoutes } from '../data/initialData.js';
 import { toUSEnglishAddress, convertGoogleDriveUrl } from '../utils/address.js';
 import { realtimeEngine, pushGlobalCloudSync, pullGlobalCloudSync, subscribeToGlobalCloudPush, fetchLiveExchangeRates, DEFAULT_CURRENCIES, LIVE_TICKER_ITEMS } from '../utils/realtimeSync.js';
+import { DEFAULT_NOTIFICATION_CONFIG } from '../utils/notificationHelpers.js';
 
 const initialStoreData = {};
 
@@ -344,6 +345,31 @@ export function AppProvider({ children }) {
     try { localStorage.setItem('site_payment_gateways_config_v1', JSON.stringify(newConfig)); } catch(e) {}
     syncToServer({ paymentGatewaysConfig: newConfig });
     showLiveToast('💳 Payment Gateways Configuration Saved & Active!', 'success');
+  };
+
+  // Multi-Channel SMS, WhatsApp & Email Gateway Setup State (B2C + B2B)
+  const [notificationGatewaysConfig, setNotificationGatewaysConfig] = useState(() => {
+    try {
+      const stored = localStorage.getItem('site_notification_gateways_config_v1');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        return {
+          smsLocal: { ...DEFAULT_NOTIFICATION_CONFIG.smsLocal, ...(parsed.smsLocal || {}) },
+          smsGlobal: { ...DEFAULT_NOTIFICATION_CONFIG.smsGlobal, ...(parsed.smsGlobal || {}) },
+          whatsapp: { ...DEFAULT_NOTIFICATION_CONFIG.whatsapp, ...(parsed.whatsapp || {}) },
+          email: { ...DEFAULT_NOTIFICATION_CONFIG.email, ...(parsed.email || {}) },
+          triggers: { ...DEFAULT_NOTIFICATION_CONFIG.triggers, ...(parsed.triggers || {}) }
+        };
+      }
+    } catch(e) {}
+    return DEFAULT_NOTIFICATION_CONFIG;
+  });
+
+  const saveNotificationGatewaysConfig = (newConfig) => {
+    setNotificationGatewaysConfig(newConfig);
+    try { localStorage.setItem('site_notification_gateways_config_v1', JSON.stringify(newConfig)); } catch(e) {}
+    syncToServer({ notificationGatewaysConfig: newConfig });
+    showLiveToast('📱 SMS, WhatsApp & Email Gateway Configuration Saved!', 'success');
   };
 
   // Cash on Delivery (COD) Enable/Disable State for Local Shopping Cart
@@ -1528,6 +1554,30 @@ export function AppProvider({ children }) {
           });
         }
 
+        if (Array.isArray(data.customerOrdersList) && data.customerOrdersList.length > 0) {
+          setCustomerOrdersList(prev => {
+            const mergedMap = new Map();
+            (Array.isArray(prev) ? prev : []).forEach(o => {
+              if (o && o.orderId) mergedMap.set(o.orderId, o);
+            });
+            data.customerOrdersList.forEach(remoteOrd => {
+              if (!remoteOrd || !remoteOrd.orderId) return;
+              const existing = mergedMap.get(remoteOrd.orderId);
+              if (!existing || (Number(remoteOrd.updatedAt || 0) >= Number(existing.updatedAt || 0))) {
+                mergedMap.set(remoteOrd.orderId, { ...(existing || {}), ...remoteOrd });
+              }
+            });
+            const nextList = Array.from(mergedMap.values());
+            const prevStr = JSON.stringify(prev);
+            const nextStr = JSON.stringify(nextList);
+            if (prevStr !== nextStr) {
+              try { localStorage.setItem('site_customer_orders_v1', nextStr); } catch(e) {}
+              return nextList;
+            }
+            return prev;
+          });
+        }
+
         lastServerUpdate.current = Math.max(lastServerUpdate.current, serverTs);
         try { localStorage.setItem('site_last_updated_at_v1', lastServerUpdate.current.toString()); } catch(e) {}
 
@@ -1657,6 +1707,16 @@ export function AppProvider({ children }) {
         if (data.paymentGatewaysConfig && typeof data.paymentGatewaysConfig === 'object') {
           setPaymentGatewaysConfig(data.paymentGatewaysConfig);
           try { localStorage.setItem('site_payment_gateways_config_v1', JSON.stringify(data.paymentGatewaysConfig)); } catch(e) {}
+        }
+        if (data.notificationGatewaysConfig && typeof data.notificationGatewaysConfig === 'object') {
+          setNotificationGatewaysConfig(prev => ({
+            smsLocal: { ...DEFAULT_NOTIFICATION_CONFIG.smsLocal, ...(prev?.smsLocal || {}), ...(data.notificationGatewaysConfig.smsLocal || {}) },
+            smsGlobal: { ...DEFAULT_NOTIFICATION_CONFIG.smsGlobal, ...(prev?.smsGlobal || {}), ...(data.notificationGatewaysConfig.smsGlobal || {}) },
+            whatsapp: { ...DEFAULT_NOTIFICATION_CONFIG.whatsapp, ...(prev?.whatsapp || {}), ...(data.notificationGatewaysConfig.whatsapp || {}) },
+            email: { ...DEFAULT_NOTIFICATION_CONFIG.email, ...(prev?.email || {}), ...(data.notificationGatewaysConfig.email || {}) },
+            triggers: { ...DEFAULT_NOTIFICATION_CONFIG.triggers, ...(prev?.triggers || {}), ...(data.notificationGatewaysConfig.triggers || {}) }
+          }));
+          try { localStorage.setItem('site_notification_gateways_config_v1', JSON.stringify(data.notificationGatewaysConfig)); } catch(e) {}
         }
         if (data.isCodEnabled !== undefined) {
           setIsCodEnabled(data.isCodEnabled);
@@ -2853,6 +2913,58 @@ export function AppProvider({ children }) {
     });
   };
 
+  // Local Trade Confirmed Orders & Live Dispatch / Delivery OTP State
+  const [customerOrdersList, setCustomerOrdersList] = useState(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem('site_customer_orders_v1') || 'null');
+      if (Array.isArray(stored)) return stored;
+    } catch(e) {}
+    if (initialStoreData && Array.isArray(initialStoreData.customerOrdersList)) {
+      return initialStoreData.customerOrdersList;
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('site_customer_orders_v1', JSON.stringify(customerOrdersList));
+    } catch(e) {}
+  }, [customerOrdersList]);
+
+  const addCustomerOrder = (orderData) => {
+    const newOrder = {
+      dispatchStatus: 'confirmed',
+      deliveryOtp: String(Math.floor(100000 + Math.random() * 900000)),
+      deliveryOtpVerified: false,
+      courierName: '',
+      trackingNumber: '',
+      packagingDate: '',
+      dispatchDate: '',
+      deliveredDate: '',
+      dispatchNotes: '',
+      updatedAt: Date.now(),
+      ...orderData
+    };
+    setCustomerOrdersList(prev => {
+      const base = Array.isArray(prev) ? prev : [];
+      const nextList = [newOrder, ...base.filter(o => o.orderId !== newOrder.orderId)];
+      try { localStorage.setItem('site_customer_orders_v1', JSON.stringify(nextList)); } catch(e) {}
+      syncToServer({ customerOrdersList: nextList });
+      return nextList;
+    });
+    return newOrder;
+  };
+
+  const updateCustomerOrder = (orderId, updates) => {
+    setCustomerOrdersList(prev => {
+      const base = Array.isArray(prev) ? prev : [];
+      const nextList = base.map(o => o.orderId === orderId ? { ...o, ...updates, updatedAt: Date.now() } : o);
+      try { localStorage.setItem('site_customer_orders_v1', JSON.stringify(nextList)); } catch(e) {}
+      syncToServer({ customerOrdersList: nextList });
+      return nextList;
+    });
+  };
+
   useEffect(() => {
     try {
       localStorage.setItem('site_registered_customers_v1', JSON.stringify(customerList));
@@ -3410,6 +3522,8 @@ export function AppProvider({ children }) {
       freightRoutesList,
       customerList,
       sampleRequestsList,
+      customerOrdersList,
+      notificationGatewaysConfig,
       deletedInquiryIds,
       heroBanner,
       aboutData,
@@ -3452,6 +3566,14 @@ export function AppProvider({ children }) {
     if (Array.isArray(importedObj.sampleRequestsList)) {
       setSampleRequestsList(importedObj.sampleRequestsList);
       try { localStorage.setItem('site_sample_requests_v1', JSON.stringify(importedObj.sampleRequestsList)); } catch(e) {}
+    }
+    if (Array.isArray(importedObj.customerOrdersList)) {
+      setCustomerOrdersList(importedObj.customerOrdersList);
+      try { localStorage.setItem('site_customer_orders_v1', JSON.stringify(importedObj.customerOrdersList)); } catch(e) {}
+    }
+    if (importedObj.notificationGatewaysConfig && typeof importedObj.notificationGatewaysConfig === 'object') {
+      setNotificationGatewaysConfig(importedObj.notificationGatewaysConfig);
+      try { localStorage.setItem('site_notification_gateways_config_v1', JSON.stringify(importedObj.notificationGatewaysConfig)); } catch(e) {}
     }
     if (Array.isArray(importedObj.certificatesList)) setCertificatesList(importedObj.certificatesList);
     if (Array.isArray(importedObj.branchesList)) setBranchesList(importedObj.branchesList);
@@ -3541,12 +3663,14 @@ export function AppProvider({ children }) {
       deletedBuiltInIds, setDeletedBuiltInIds,
       customerList, currentCustomer, registerCustomer, loginCustomer, logoutCustomer, updateCustomerProfile, deleteCustomer, updateCustomerPassword,
       sampleRequestsList, setSampleRequestsList, isSampleModalOpen, setIsSampleModalOpen, activeSampleProduct, setActiveSampleProduct, addSampleRequest, updateSampleRequest, deleteSampleRequest,
+      customerOrdersList, setCustomerOrdersList, addCustomerOrder, updateCustomerOrder,
       merchantsList, currentMerchant, merchantProductsList, registerMerchant, loginMerchant, logoutMerchant, updateMerchantProfile, updateMerchantStatus, deleteMerchant, updateMerchantPassword, addMerchantProduct, approveMerchantProduct, rejectMerchantProduct, deleteMerchantProduct,
       adminCommissionRate, setAdminCommissionRate: saveAdminCommissionRate,
       forexRiskBuffer, saveForexRiskBuffer, setForexRiskBuffer: saveForexRiskBuffer,
       requireProductApproval, setRequireProductApproval: saveRequireProductApproval,
       exportDatabase, importDatabase,
       paymentGatewaysConfig, savePaymentGatewaysConfig,
+      notificationGatewaysConfig, saveNotificationGatewaysConfig,
       isCodEnabled, toggleCodEnabled, setIsCodEnabled: toggleCodEnabled,
       isEngineeringUnitEnabled, toggleEngineeringUnit, setIsEngineeringUnitEnabled: toggleEngineeringUnit,
       isTradeSecurityEnabled, toggleTradeSecurity, setIsTradeSecurityEnabled: toggleTradeSecurity,

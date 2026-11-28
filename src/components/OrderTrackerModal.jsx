@@ -47,7 +47,10 @@ const DEMO_ORDERS = [
   }
 ];
 
-const loadLocalCustomerOrders = () => {
+const loadLocalCustomerOrders = (contextOrders) => {
+  if (Array.isArray(contextOrders) && contextOrders.length > 0) {
+    return contextOrders;
+  }
   try {
     const parsed = JSON.parse(localStorage.getItem('site_customer_orders_v1') || '[]');
     return Array.isArray(parsed) ? parsed : [];
@@ -65,19 +68,47 @@ const formatLocalOrderForTracker = (ord) => {
   const totalFormatted = `₹${Number(ord.totalAmount || 0).toLocaleString('en-IN')}`;
   const isCod = String(ord.paymentMethod || '').toUpperCase() === 'COD';
 
+  const stage = ord.dispatchStatus || 'confirmed';
+  const isPackagingDone = stage === 'packaging' || stage === 'dispatched' || stage === 'delivered';
+  const isDispatchedDone = stage === 'dispatched' || stage === 'delivered';
+  const isDeliveredDone = stage === 'delivered';
+
+  const progressMap = {
+    confirmed: 40,
+    packaging: 60,
+    dispatched: 80,
+    delivered: 100
+  };
+  const statusLabelMap = {
+    confirmed: isCod ? 'COD_CONFIRMED' : 'PAYMENT_CONFIRMED',
+    packaging: 'QC_AND_PACKAGING_DONE',
+    dispatched: 'DISPATCHED_IN_TRANSIT',
+    delivered: 'DELIVERED'
+  };
+
+  const courierDisplay = ord.courierName
+    ? `${ord.courierName}${ord.trackingNumber ? ` (${ord.trackingNumber})` : ''}`
+    : (ord.company || 'Atsondika Express Logistics');
+
   return {
     id: ord.orderId,
-    blNumber: txnRef,
+    blNumber: ord.trackingNumber ? `${txnRef} | LR: ${ord.trackingNumber}` : txnRef,
     containerNo: `${ord.paymentMethod || 'ONLINE'} • ${ord.paymentStatus || 'PAID'}`,
     client: `${ord.customerName || 'Valued Customer'}${ord.phone ? ` (${ord.phone})` : ''}`,
     destination: `${ord.deliveryAddress || 'Customer Delivery Address'}${ord.pincode ? ` - ${ord.pincode}` : ''}`,
-    vessel: ord.company || 'Atsondika Express Logistics',
+    vessel: courierDisplay,
     product: itemsText,
     quantity: `Total Paid: ${totalFormatted}`,
-    status: isCod ? 'COD_CONFIRMED' : 'PAYMENT_CONFIRMED',
-    progress: 40,
-    eta: '2 - 4 Business Days',
+    status: statusLabelMap[stage] || 'PAYMENT_CONFIRMED',
+    progress: progressMap[stage] ?? 40,
+    eta: isDeliveredDone ? `Delivered (${ord.deliveredDate || 'Completed'})` : (isDispatchedDone ? '1 - 2 Business Days' : '2 - 4 Business Days'),
     isLocalOrder: true,
+    dispatchStage: stage,
+    deliveryOtp: ord.deliveryOtp || '',
+    deliveryOtpVerified: !!ord.deliveryOtpVerified,
+    otpVerifiedAt: ord.otpVerifiedAt || '',
+    courierName: ord.courierName || '',
+    trackingNumber: ord.trackingNumber || '',
     paymentStatus: ord.paymentStatus || 'PAID (Successful)',
     timeline: [
       {
@@ -99,23 +130,31 @@ const formatLocalOrderForTracker = (ord) => {
       {
         step: 3,
         title: 'Quality Check & Dispatch Packaging',
-        date: 'In Progress',
-        status: 'active',
-        desc: `Preparing & packing ${itemsText} at warehouse.`
+        date: isPackagingDone ? (ord.packagingDate || 'Completed') : 'In Progress',
+        status: isPackagingDone ? 'completed' : 'active',
+        desc: isPackagingDone
+          ? `Quality verified & securely packed for dispatch.${ord.dispatchNotes ? ' Note: ' + ord.dispatchNotes : ''}`
+          : `Preparing & packing ${itemsText} at warehouse.`
       },
       {
         step: 4,
         title: 'Dispatched via Local Courier / Transport',
-        date: 'Scheduled',
-        status: 'pending',
-        desc: `Dispatching to ${ord.deliveryAddress || 'delivery address'}${ord.pincode ? ` (${ord.pincode})` : ''}.`
+        date: isDispatchedDone ? (ord.dispatchDate || 'Dispatched') : (isPackagingDone ? 'Ready for Pickup' : 'Scheduled'),
+        status: isDispatchedDone ? 'completed' : (isPackagingDone ? 'active' : 'pending'),
+        desc: isDispatchedDone
+          ? `Handed over to ${ord.courierName || 'Courier'}.${ord.trackingNumber ? ` Tracking / LR No: ${ord.trackingNumber}.` : ''} En-route to ${ord.deliveryAddress || 'customer address'}.`
+          : `Dispatching to ${ord.deliveryAddress || 'delivery address'}${ord.pincode ? ` (${ord.pincode})` : ''}.`
       },
       {
         step: 5,
-        title: 'Delivered to Customer',
-        date: 'Est. 2 - 4 Days',
-        status: 'pending',
-        desc: `Final handover to ${ord.customerName || 'Customer'}.`
+        title: isDeliveredDone && ord.deliveryOtpVerified ? 'Delivered to Customer (OTP Verified ✓)' : 'Delivered to Customer',
+        date: isDeliveredDone ? (ord.deliveredDate || ord.otpVerifiedAt || 'Delivered') : (isDispatchedDone ? 'Out for Delivery' : 'Est. 2 - 4 Days'),
+        status: isDeliveredDone ? 'completed' : (isDispatchedDone ? 'active' : 'pending'),
+        desc: isDeliveredDone
+          ? `Parcel received & verified via Customer Mobile OTP${ord.otpVerifiedAt ? ` on ${ord.otpVerifiedAt}` : ''}.`
+          : (isDispatchedDone
+              ? `Delivery agent arriving soon. Share your 6-digit Delivery OTP at handover to confirm delivery to ${ord.customerName || 'Customer'}.`
+              : `Final handover with Customer Mobile OTP verification for ${ord.customerName || 'Customer'}.`)
       }
     ]
   };
@@ -127,21 +166,25 @@ export default function OrderTrackerModal() {
     setIsOrderTrackerOpen,
     trackerTargetOrderId,
     setTrackerTargetOrderId,
+    customerOrdersList,
     t,
     sampleRequestsList,
-    paymentGatewaysConfig
+    paymentGatewaysConfig,
+    currentLang
   } = useApp();
 
   const [localOrders, setLocalOrders] = useState([]);
   const [searchQuery, setSearchQuery] = useState('EXP-2026-8801');
   const [activeOrder, setActiveOrder] = useState(DEMO_ORDERS[0]);
   const [errorMessage, setErrorMessage] = useState('');
+  const [revealOtp, setRevealOtp] = useState(false);
 
   useEffect(() => {
     if (!isOrderTrackerOpen) return;
-    const savedLocal = loadLocalCustomerOrders();
+    const savedLocal = loadLocalCustomerOrders(customerOrdersList);
     setLocalOrders(savedLocal);
     setErrorMessage('');
+    setRevealOtp(false);
 
     const target = (trackerTargetOrderId || '').trim().toUpperCase();
     if (target) {
@@ -163,6 +206,15 @@ export default function OrderTrackerModal() {
       if (setTrackerTargetOrderId) setTrackerTargetOrderId('');
     }
 
+    // Keep currently viewed local order updated if customerOrdersList changed
+    if (activeOrder?.isLocalOrder && savedLocal.length > 0) {
+      const refreshedCurrent = savedLocal.find(o => String(o.orderId || '').toUpperCase() === String(activeOrder.id || '').toUpperCase());
+      if (refreshedCurrent) {
+        setActiveOrder(formatLocalOrderForTracker(refreshedCurrent));
+        return;
+      }
+    }
+
     if (savedLocal.length > 0 && savedLocal[0].orderId) {
       const latest = formatLocalOrderForTracker(savedLocal[0]);
       setActiveOrder(latest);
@@ -171,16 +223,17 @@ export default function OrderTrackerModal() {
       setActiveOrder(DEMO_ORDERS[0]);
       setSearchQuery(DEMO_ORDERS[0].id);
     }
-  }, [isOrderTrackerOpen, trackerTargetOrderId]);
+  }, [isOrderTrackerOpen, trackerTargetOrderId, customerOrdersList]);
 
   if (!isOrderTrackerOpen) return null;
 
   const handleSearchOrder = (e) => {
     e.preventDefault();
     setErrorMessage('');
+    setRevealOtp(false);
     const query = searchQuery.trim().toUpperCase();
     if (!query) {
-      setErrorMessage('⚠️ Please enter an Order ID, Transaction Ref, Container No., or Sample ID.');
+      setErrorMessage('⚠️ Please enter an Order ID, Transaction Ref, Tracking No., Container No., or Sample ID.');
       return;
     }
 
@@ -192,8 +245,8 @@ export default function OrderTrackerModal() {
            o.client.toUpperCase().includes(query)
     );
 
-    // 2. Check Confirmed Local Trade Orders (site_customer_orders_v1)
-    const freshLocalOrders = loadLocalCustomerOrders();
+    // 2. Check Confirmed Local Trade Orders
+    const freshLocalOrders = loadLocalCustomerOrders(customerOrdersList);
     setLocalOrders(freshLocalOrders);
     if (!found && freshLocalOrders.length > 0) {
       const localMatch = freshLocalOrders.find(o => {
@@ -201,8 +254,10 @@ export default function OrderTrackerModal() {
         const utrRef = String(o.utrRef || '').toUpperCase();
         const custName = String(o.customerName || '').toUpperCase();
         const phone = String(o.phone || '').toUpperCase();
+        const trackingNo = String(o.trackingNumber || '').toUpperCase();
+        const courierName = String(o.courierName || '').toUpperCase();
         const itemsMatch = Array.isArray(o.items) && o.items.some(it => String(it.name || '').toUpperCase().includes(query));
-        return orderId.includes(query) || utrRef.includes(query) || custName.includes(query) || phone.includes(query) || itemsMatch;
+        return orderId.includes(query) || utrRef.includes(query) || custName.includes(query) || phone.includes(query) || trackingNo.includes(query) || courierName.includes(query) || itemsMatch;
       });
       if (localMatch) {
         found = formatLocalOrderForTracker(localMatch);
@@ -263,9 +318,9 @@ export default function OrderTrackerModal() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <span style={{ fontSize: '2rem' }}>🌐</span>
             <div>
-              <h3 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 900 }}>Realtime Shipment & Order Tracker</h3>
+              <h3 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 900 }}>Realtime Shipment &amp; Order Tracker</h3>
               <span style={{ fontSize: '0.82rem', color: 'var(--text-sub)' }}>
-                Amazon / Flipkart Style Global Container & Local Order Tracking System
+                Amazon / Flipkart Style Global Container &amp; Local Order Tracking System
               </span>
             </div>
           </div>
@@ -301,7 +356,7 @@ export default function OrderTrackerModal() {
               className="tracker-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Enter Order ID (ORD-LOCAL-...), Container (EXP-2026-8801) or Sample ID..."
+              placeholder="Enter Order ID (ORD-LOCAL-...), Tracking No., Container (EXP-2026-8801)..."
             />
             <button type="submit" className="btn-primary" style={{ minWidth: '140px' }}>
               🔍 Track Live
@@ -327,6 +382,7 @@ export default function OrderTrackerModal() {
                     setSearchQuery(formatted.id);
                     setActiveOrder(formatted);
                     setErrorMessage('');
+                    setRevealOtp(false);
                   }}
                 >
                   ✅ {ord.orderId} ({ord.customerName || 'Order'})
@@ -346,6 +402,7 @@ export default function OrderTrackerModal() {
                   setSearchQuery(demo.id);
                   setActiveOrder(demo);
                   setErrorMessage('');
+                  setRevealOtp(false);
                 }}
               >
                 📍 {demo.id} ({demo.destination.split(',')[0]})
@@ -365,7 +422,7 @@ export default function OrderTrackerModal() {
                   <div className="tracker-val" style={{ color: 'var(--accent-teal)' }}>{activeOrder.id}</div>
                 </div>
                 <div>
-                  <span className="tracker-label">{activeOrder.isLocalOrder ? 'Transaction / UTR Ref' : 'Bill of Lading (BL)'}</span>
+                  <span className="tracker-label">{activeOrder.isLocalOrder ? 'Transaction / Tracking Ref' : 'Bill of Lading (BL)'}</span>
                   <div className="tracker-val">{activeOrder.blNumber}</div>
                 </div>
                 <div>
@@ -373,7 +430,7 @@ export default function OrderTrackerModal() {
                   <div className="tracker-val">{activeOrder.containerNo}</div>
                 </div>
                 <div>
-                  <span className="tracker-label">{activeOrder.isLocalOrder ? 'Dispatch Logistics' : 'Vessel & Voyage'}</span>
+                  <span className="tracker-label">{activeOrder.isLocalOrder ? 'Courier / Logistics' : 'Vessel & Voyage'}</span>
                   <div className="tracker-val">{activeOrder.vessel}</div>
                 </div>
               </div>
@@ -400,14 +457,61 @@ export default function OrderTrackerModal() {
               </div>
 
               {activeOrder.isLocalOrder ? (
-                <div style={{ marginTop: '14px', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '10px 14px', borderRadius: '12px', fontSize: '0.78rem', color: '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                  <div>
-                    <strong style={{ color: 'white', display: 'block' }}>✅ Verified Order Payment & Dispatch Active</strong>
-                    <span>{activeOrder.paymentStatus} • Ref: {activeOrder.blNumber}</span>
+                <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '10px 14px', borderRadius: '12px', fontSize: '0.78rem', color: '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <div>
+                      <strong style={{ color: 'white', display: 'block' }}>
+                        {activeOrder.deliveryOtpVerified
+                          ? '✅ Delivery Verified via Customer Mobile OTP'
+                          : '✅ Verified Order Payment & Dispatch Active'}
+                      </strong>
+                      <span>
+                        {activeOrder.paymentStatus}
+                        {activeOrder.courierName ? ` • Courier: ${activeOrder.courierName}` : ''}
+                        {activeOrder.trackingNumber ? ` • Tracking: ${activeOrder.trackingNumber}` : ''}
+                      </span>
+                    </div>
+                    <span style={{ background: 'rgba(52,211,153,0.2)', color: '#34d399', padding: '4px 10px', borderRadius: '8px', fontWeight: 800, fontSize: '0.75rem' }}>
+                      {activeOrder.deliveryOtpVerified ? '✓ OTP Verified' : '✓ Receipt Verified'}
+                    </span>
                   </div>
-                  <span style={{ background: 'rgba(52,211,153,0.2)', color: '#34d399', padding: '4px 10px', borderRadius: '8px', fontWeight: 800, fontSize: '0.75rem' }}>
-                    ✓ Receipt Verified
-                  </span>
+
+                  {!activeOrder.deliveryOtpVerified && activeOrder.deliveryOtp && (
+                    <div style={{ background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.4)', padding: '10px 14px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                      <div>
+                        <strong style={{ color: '#fde047', fontSize: '0.84rem', display: 'block' }}>
+                          🔐 {currentLang === 'gu' ? 'કસ્ટમર ડિલિવરી વેરીફિકેશન OTP' : 'Customer Delivery Verification OTP'}
+                        </strong>
+                        <span style={{ fontSize: '0.74rem', color: '#e2e8f0' }}>
+                          {currentLang === 'gu'
+                            ? 'માલ ડિલિવરી લેતી વખતે આ 6-ડિજિટ OTP ડિલિવરી એજન્ટને બતાવવો:'
+                            : 'Share this 6-digit OTP only at parcel handover to verify delivery:'}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{
+                          padding: '6px 14px',
+                          borderRadius: '8px',
+                          background: 'rgba(15, 23, 42, 0.9)',
+                          border: '1px solid rgba(250, 204, 21, 0.45)',
+                          color: '#facc15',
+                          fontSize: '1.05rem',
+                          fontWeight: 900,
+                          letterSpacing: '3px'
+                        }}>
+                          {revealOtp ? activeOrder.deliveryOtp : '••••••'}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: '6px 10px', fontSize: '0.75rem' }}
+                          onClick={() => setRevealOtp(prev => !prev)}
+                        >
+                          {revealOtp ? '🙈 Hide' : '👁️ Show OTP'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div style={{ marginTop: '14px', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '10px 14px', borderRadius: '12px', fontSize: '0.78rem', color: '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>

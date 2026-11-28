@@ -9,6 +9,8 @@ import SearchableUnitSelect from './SearchableUnitSelect';
 import SearchableCurrencySelect from './SearchableCurrencySelect';
 import FlagIcon from './FlagIcon';
 import SampleManagerModal from './SampleManagerModal';
+import LocalOrderManagerModal from './LocalOrderManagerModal';
+import NotificationGatewayModal from './NotificationGatewayModal';
 import { defaultCompanyProfiles } from '../data/initialData';
 import {
   LOCAL_GATEWAY_OPTIONS,
@@ -166,7 +168,8 @@ export default function Modals() {
     isCodEnabled, toggleCodEnabled, isEngineeringUnitEnabled, toggleEngineeringUnit,
     isTradeSecurityEnabled, toggleTradeSecurity, isOemPackagingEnabled, toggleOemPackaging,
     selectedCoaProduct, setSelectedCoaProduct, setActiveSampleProduct, setIsSampleModalOpen,
-    setIsOrderTrackerOpen, setTrackerTargetOrderId
+    setIsOrderTrackerOpen, setTrackerTargetOrderId,
+    customerOrdersList
   } = useApp();
 
   // Deduplicated comprehensive sister companies list for Company Scope dropdown
@@ -2651,6 +2654,15 @@ export default function Modals() {
               <button
                 type="button"
                 className="btn-primary"
+                style={{ padding: '14px 18px', justifyContent: 'flex-start', fontSize: '0.9rem', fontWeight: 800, background: 'linear-gradient(135deg, #0891b2, #0e7490)', whiteSpace: 'normal', textAlign: 'left', lineHeight: '1.35' }}
+                onClick={() => setActiveModal('admin_notification_gateways')}
+              >
+                📱 SMS, WhatsApp &amp; Email Gateway Setup (B2B + B2C)
+              </button>
+
+              <button
+                type="button"
+                className="btn-primary"
                 style={{ padding: '14px 18px', justifyContent: 'flex-start', fontSize: '0.9rem', fontWeight: 800, background: 'linear-gradient(135deg, #0369a1, #075985)', whiteSpace: 'normal', textAlign: 'left', lineHeight: '1.35' }}
                 onClick={() => setActiveModal('admin_leads')}
               >
@@ -2674,6 +2686,25 @@ export default function Modals() {
                 onClick={() => setActiveModal('admin_samples')}
               >
                 📦 B2B Sample Requests & Courier Dispatch ({sampleRequestsList?.length || 0})
+              </button>
+
+              <button
+                type="button"
+                className="btn-primary"
+                style={{
+                  padding: '14px 18px',
+                  justifyContent: 'flex-start',
+                  fontSize: '0.9rem',
+                  fontWeight: 800,
+                  background: 'linear-gradient(135deg, #2563eb, #0d9488)',
+                  boxShadow: '0 4px 16px rgba(37, 99, 235, 0.4)',
+                  whiteSpace: 'normal',
+                  textAlign: 'left',
+                  lineHeight: '1.35'
+                }}
+                onClick={() => setActiveModal('admin_local_orders')}
+              >
+                🚚 Local Orders, Dispatch &amp; Delivery OTP ({customerOrdersList?.length || 0})
               </button>
 
               <button
@@ -12064,12 +12095,14 @@ export default function Modals() {
               </p>
             </div>
 
-            {/* Load Orders from localStorage */}
+            {/* Load Orders from AppContext / localStorage */}
             {(() => {
-              let savedOrders = [];
-              try {
-                savedOrders = JSON.parse(localStorage.getItem('site_customer_orders_v1') || '[]');
-              } catch(e) {}
+              let savedOrders = Array.isArray(customerOrdersList) ? customerOrdersList : [];
+              if (savedOrders.length === 0) {
+                try {
+                  savedOrders = JSON.parse(localStorage.getItem('site_customer_orders_v1') || '[]');
+                } catch(e) {}
+              }
 
               if (savedOrders.length === 0) {
                 return (
@@ -12139,6 +12172,13 @@ export default function Modals() {
                           <div style={{ fontSize: '0.78rem', color: '#38bdf8', fontWeight: 800, marginTop: '4px' }}>
                             Txn Ref: {ord.utrRef || ('TXN-' + (ord.orderId || '').replace(/[^0-9]/g, ''))}
                           </div>
+                          {ord.dispatchStatus && ord.dispatchStatus !== 'confirmed' && (
+                            <div style={{ fontSize: '0.72rem', color: ord.dispatchStatus === 'delivered' ? '#4ade80' : '#facc15', fontWeight: 800, marginTop: '4px' }}>
+                              {ord.dispatchStatus === 'packaging' && '📦 QC & Packaging Done'}
+                              {ord.dispatchStatus === 'dispatched' && `🚚 Dispatched (${ord.courierName || 'Courier'}${ord.trackingNumber ? ' • ' + ord.trackingNumber : ''})`}
+                              {ord.dispatchStatus === 'delivered' && `✅ Delivered${ord.deliveryOtpVerified ? ' (OTP Verified)' : ''}`}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -12641,6 +12681,8 @@ export default function Modals() {
       )}
 
 <SampleManagerModal />
+<LocalOrderManagerModal />
+<NotificationGatewayModal />
     </>
   );
 }

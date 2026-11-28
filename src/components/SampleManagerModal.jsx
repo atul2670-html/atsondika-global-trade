@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { generateDigitalRoundStampSvg } from '../utils/address';
+import { dispatchCustomerNotifications } from '../utils/notificationHelpers';
 
 const STATUS_CONFIG = {
   pending: { label: 'Pending Review', labelGu: 'ચકાસણી બાકી', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)', border: 'rgba(245, 158, 11, 0.4)', icon: '⏳' },
@@ -21,7 +22,8 @@ export default function SampleManagerModal() {
     currentLang,
     showLiveToast,
     setSelectedRfqProducts,
-    setIsRfqDrawerOpen
+    setIsRfqDrawerOpen,
+    notificationGatewaysConfig
   } = useApp();
 
   const [statusFilter, setStatusFilter] = useState('all');
@@ -77,13 +79,25 @@ export default function SampleManagerModal() {
 
   const handleSaveDispatch = () => {
     if (!editingSample) return;
-    updateSampleRequest(editingSample.id, {
+    const patch = {
       status: dispatchData.status,
       courierName: dispatchData.courierName,
       trackingNumber: dispatchData.trackingNumber.trim(),
       dispatchedDate: dispatchData.dispatchedDate,
       notes: dispatchData.adminNotes.trim()
-    });
+    };
+    updateSampleRequest(editingSample.id, patch);
+
+    if (notificationGatewaysConfig?.triggers?.b2bSampleUpdates !== false) {
+      dispatchCustomerNotifications({
+        order: { ...editingSample, ...patch },
+        stage: dispatchData.status,
+        segment: 'b2b',
+        config: notificationGatewaysConfig,
+        companyName: activeCompany?.name || 'ATSONDIKA GLOBAL TRADE',
+        openInteractiveFallbacks: false
+      }).catch(() => {});
+    }
 
     if (showLiveToast) {
       showLiveToast(`✅ Sample Order ${editingSample.id} updated to "${dispatchData.status}"!`, 'success');
@@ -438,6 +452,31 @@ export default function SampleManagerModal() {
                             title="View / Print WCO 9803 Sample Invoice"
                           >
                             📄 Invoice
+                          </button>
+
+                          {/* Multi-Channel Notify B2B Buyer (SMS / WhatsApp / Email) */}
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ fontSize: '0.74rem', padding: '4px 8px', color: '#38bdf8', borderColor: 'rgba(56, 189, 248, 0.4)' }}
+                            onClick={async () => {
+                              const res = await dispatchCustomerNotifications({
+                                order: sample,
+                                stage: sample.status || 'approved',
+                                segment: 'b2b',
+                                config: notificationGatewaysConfig,
+                                companyName: activeCompany?.name || 'ATSONDIKA GLOBAL TRADE',
+                                openInteractiveFallbacks: true
+                              });
+                              const parts = [];
+                              if (res.contactsPresent.phone) parts.push(`SMS: ${res.sms.message}`);
+                              if (res.contactsPresent.whatsapp) parts.push(`WA: ${res.whatsapp.message}`);
+                              if (res.contactsPresent.email) parts.push(`Email: ${res.email.message}`);
+                              if (showLiveToast) showLiveToast(parts.length ? `📨 B2B Notify: ${parts.join(' | ')}` : '⚠️ No phone or email on sample request.', parts.length ? 'info' : 'error');
+                            }}
+                            title="Notify B2B Buyer across provided channels (SMS, WhatsApp & Email)"
+                          >
+                            📨 Notify All
                           </button>
 
                           {/* WhatsApp Buyer */}

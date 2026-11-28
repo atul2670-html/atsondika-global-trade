@@ -8,6 +8,7 @@ import {
   getGlobalGatewaySubtitle,
   getGlobalGatewayEscrowInfo
 } from '../utils/paymentHelpers';
+import { dispatchCustomerNotifications } from '../utils/notificationHelpers';
 
 const currSymbolMap = {
   INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'د.إ ', CAD: 'C$', AUD: 'A$',
@@ -46,6 +47,8 @@ export default function RfqCartDrawer() {
     setActiveModal,
     setIsOrderTrackerOpen,
     setTrackerTargetOrderId,
+    addCustomerOrder,
+    notificationGatewaysConfig,
     activeIncoterm,
     setActiveIncoterm,
     isCodEnabled
@@ -63,6 +66,7 @@ export default function RfqCartDrawer() {
   }, [activeIncoterm]);
   const [buyerName, setBuyerName] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
+  const [buyerWhatsapp, setBuyerWhatsapp] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerGstin, setBuyerGstin] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
@@ -339,6 +343,7 @@ export default function RfqCartDrawer() {
     const orderId = `ORD-LOCAL-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
     const orderDate = new Date().toLocaleString();
 
+    const deliveryOtp = String(Math.floor(100000 + Math.random() * 900000));
     const orderData = {
       orderId,
       date: orderDate,
@@ -346,6 +351,7 @@ export default function RfqCartDrawer() {
       company: activeCompany?.name || 'ATS-ONDIKA GLOBAL TRADE',
       customerName: buyerName || 'Valued Customer',
       phone: buyerPhone,
+      whatsappPhone: (buyerWhatsapp || buyerPhone || '').trim(),
       email: buyerEmail,
       gstin: buyerGstin,
       deliveryAddress,
@@ -365,15 +371,29 @@ export default function RfqCartDrawer() {
       packingCharge: totalPackingCharge,
       courierCharge: totalCourierCharge,
       totalAmount: totalLocalAmount,
-      deliveryNotes: notes
+      deliveryNotes: notes,
+      dispatchStatus: 'confirmed',
+      deliveryOtp,
+      deliveryOtpVerified: false,
+      courierName: '',
+      trackingNumber: '',
+      packagingDate: '',
+      dispatchDate: '',
+      deliveredDate: '',
+      dispatchNotes: '',
+      updatedAt: Date.now()
     };
 
-    // Save completed order to localStorage
-    try {
-      const existingOrders = JSON.parse(localStorage.getItem('site_customer_orders_v1') || '[]');
-      existingOrders.unshift(orderData);
-      localStorage.setItem('site_customer_orders_v1', JSON.stringify(existingOrders));
-    } catch(e) {}
+    // Save completed order via AppContext (localStorage + Cloud Sync)
+    if (addCustomerOrder) {
+      addCustomerOrder(orderData);
+    } else {
+      try {
+        const existingOrders = JSON.parse(localStorage.getItem('site_customer_orders_v1') || '[]');
+        existingOrders.unshift(orderData);
+        localStorage.setItem('site_customer_orders_v1', JSON.stringify(existingOrders));
+      } catch(e) {}
+    }
 
     setCompletedOrderReceipt(orderData);
     setPaymentStep('success');
@@ -382,6 +402,18 @@ export default function RfqCartDrawer() {
     clearRfqCart();
 
     if (showLiveToast) showLiveToast(`🎉 Order ${orderId} Paid & Placed Successfully!`, 'success');
+
+    // Auto-dispatch customer SMS / WhatsApp API / Email API notifications based on provided contact info
+    if (notificationGatewaysConfig?.triggers?.b2cOrderConfirmed !== false) {
+      dispatchCustomerNotifications({
+        order: orderData,
+        stage: 'confirmed',
+        segment: 'b2c',
+        config: notificationGatewaysConfig,
+        companyName: activeCompany?.name || 'ATSONDIKA GLOBAL TRADE',
+        openInteractiveFallbacks: false
+      }).catch(() => {});
+    }
 
     // Send WhatsApp Paid Order Confirmation to Store Admin
     let msg = `✅ *ORDER & PAYMENT CONFIRMED! (atsondika-global-trade)*\n`;
@@ -970,6 +1002,17 @@ export default function RfqCartDrawer() {
                       placeholder="buyer@example.com"
                     />
                   </div>
+                </div>
+
+                <div className="rfq-form-group">
+                  <label>💬 {currentLang === 'gu' ? 'અલગ WhatsApp નંબર (ઓપ્શનલ — જો મોબાઈલથી અલગ હોય)' : 'Separate WhatsApp Number (Optional — if different from Mobile)'}</label>
+                  <input
+                    type="text"
+                    className="rfq-input"
+                    value={buyerWhatsapp}
+                    onChange={(e) => setBuyerWhatsapp(e.target.value)}
+                    placeholder="+91 98765 ..."
+                  />
                 </div>
 
                 <div className="rfq-form-group">
