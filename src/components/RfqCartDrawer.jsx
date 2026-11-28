@@ -44,6 +44,8 @@ export default function RfqCartDrawer() {
     setSelectedRfqProducts,
     forexRiskBuffer,
     setActiveModal,
+    setIsOrderTrackerOpen,
+    setTrackerTargetOrderId,
     activeIncoterm,
     setActiveIncoterm,
     isCodEnabled
@@ -339,6 +341,7 @@ export default function RfqCartDrawer() {
 
     const orderData = {
       orderId,
+      date: orderDate,
       orderDate,
       company: activeCompany?.name || 'ATS-ONDIKA GLOBAL TRADE',
       customerName: buyerName || 'Valued Customer',
@@ -357,6 +360,10 @@ export default function RfqCartDrawer() {
         unit: item.unit || 'pcs',
         price: item.localPrice || (item.priceInr ? parseFloat(item.priceInr) : 499)
       })),
+      subtotal: itemsSubtotal,
+      gstAmount: totalGstAmount,
+      packingCharge: totalPackingCharge,
+      courierCharge: totalCourierCharge,
       totalAmount: totalLocalAmount,
       deliveryNotes: notes
     };
@@ -1275,25 +1282,48 @@ export default function RfqCartDrawer() {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowCheckoutModal(false);
-                    setIsRfqDrawerOpen(false);
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '12px',
-                    borderRadius: '10px',
-                    background: 'linear-gradient(135deg, #00d2ff, #0086ff)',
-                    color: 'white',
-                    fontWeight: 800,
-                    border: 'none',
-                    cursor: 'pointer'
-                  }}
-                >
-                  👍 {currentLang === 'gu' ? 'પૂરૂ થયું (Done)' : 'Done & Close'}
-                </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (setTrackerTargetOrderId) setTrackerTargetOrderId(completedOrderReceipt.orderId || '');
+                      setShowCheckoutModal(false);
+                      setIsRfqDrawerOpen(false);
+                      if (setIsOrderTrackerOpen) setIsOrderTrackerOpen(true);
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '12px',
+                      borderRadius: '10px',
+                      background: 'linear-gradient(135deg, #10b981, #059669)',
+                      color: 'white',
+                      fontWeight: 800,
+                      border: 'none',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    🚚 {currentLang === 'gu' ? 'શિપમેન્ટ ટ્રેક કરો (Track Shipment)' : 'Track This Shipment Live'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCheckoutModal(false);
+                      setIsRfqDrawerOpen(false);
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '12px',
+                      borderRadius: '10px',
+                      background: 'linear-gradient(135deg, #00d2ff, #0086ff)',
+                      color: 'white',
+                      fontWeight: 800,
+                      border: 'none',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    👍 {currentLang === 'gu' ? 'પૂરૂ થયું (Done)' : 'Done & Close'}
+                  </button>
+                </div>
               </div>
             )}
           </div>

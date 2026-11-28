@@ -165,7 +165,8 @@ export default function Modals() {
     activeIncoterm, setActiveIncoterm,
     isCodEnabled, toggleCodEnabled, isEngineeringUnitEnabled, toggleEngineeringUnit,
     isTradeSecurityEnabled, toggleTradeSecurity, isOemPackagingEnabled, toggleOemPackaging,
-    selectedCoaProduct, setSelectedCoaProduct, setActiveSampleProduct, setIsSampleModalOpen
+    selectedCoaProduct, setSelectedCoaProduct, setActiveSampleProduct, setIsSampleModalOpen,
+    setIsOrderTrackerOpen, setTrackerTargetOrderId
   } = useApp();
 
   // Deduplicated comprehensive sister companies list for Company Scope dropdown
@@ -2207,6 +2208,319 @@ export default function Modals() {
       )}
     </div>
   );
+
+  const handlePrintPaymentReceipt = (ord) => {
+    if (!ord) return;
+    const esc = (v) => String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+    const companyName = ord.company || activeCompany?.name || 'ATSONDIKA GLOBAL TRADE';
+    const companyGstin = activeCompany?.gstin || '';
+    const companyAddress = activeCompany?.address || '';
+    const companyPhone = activeCompany?.phone || '+91 78619 97755';
+    const companyEmail = activeCompany?.email || 'info@atsondikaglobaltrade.com';
+
+    const orderDate = ord.date || ord.orderDate || new Date().toLocaleDateString('en-IN');
+    const txnRef = ord.utrRef || ('TXN-' + String(ord.orderId || '').replace(/[^0-9]/g, ''));
+    const paymentMethod = ord.paymentMethod || 'ONLINE';
+    const paymentStatus = ord.paymentStatus || 'PAID (Successful)';
+
+    const items = Array.isArray(ord.items) ? ord.items : [];
+    const itemsSubtotal = items.reduce((sum, it) => sum + ((Number(it.qty) || 0) * (Number(it.price) || 0)), 0);
+    const totalPaid = Number(ord.totalAmount ?? itemsSubtotal ?? 0);
+    const extraCharges = Math.max(0, Math.round(totalPaid - itemsSubtotal));
+
+    const itemRowsHtml = items.length > 0
+      ? items.map((it, i) => {
+          const qty = Number(it.qty) || 0;
+          const price = Number(it.price) || 0;
+          const lineTotal = qty * price;
+          return `
+            <tr>
+              <td style="text-align:center;">${i + 1}</td>
+              <td style="font-weight:700;">${esc(it.name || 'Product')}</td>
+              <td style="text-align:center;">${esc(qty)} ${esc(it.unit || 'pcs')}</td>
+              <td style="text-align:right;">&#8377;${price.toLocaleString('en-IN')}</td>
+              <td style="text-align:right;font-weight:700;">&#8377;${lineTotal.toLocaleString('en-IN')}</td>
+            </tr>
+          `;
+        }).join('')
+      : `
+        <tr>
+          <td colspan="5" style="text-align:center;color:#64748b;padding:14px;">Order Items Summary (Ref: ${esc(ord.orderId)})</td>
+        </tr>
+      `;
+
+    const hasBreakdown = ord.gstAmount !== undefined || ord.packingCharge !== undefined || ord.courierCharge !== undefined;
+    let chargesRowsHtml = '';
+    if (itemsSubtotal > 0 && (hasBreakdown || extraCharges > 0)) {
+      chargesRowsHtml += `<tr><td colspan="4" style="text-align:right;color:#475569;">Items Subtotal</td><td style="text-align:right;font-weight:700;">&#8377;${Math.round(itemsSubtotal).toLocaleString('en-IN')}</td></tr>`;
+      if (hasBreakdown) {
+        if (Number(ord.gstAmount) > 0) chargesRowsHtml += `<tr><td colspan="4" style="text-align:right;color:#475569;">GST / Tax</td><td style="text-align:right;">&#8377;${Math.round(Number(ord.gstAmount)).toLocaleString('en-IN')}</td></tr>`;
+        if (Number(ord.packingCharge) > 0) chargesRowsHtml += `<tr><td colspan="4" style="text-align:right;color:#475569;">Packing Charges</td><td style="text-align:right;">&#8377;${Math.round(Number(ord.packingCharge)).toLocaleString('en-IN')}</td></tr>`;
+        if (Number(ord.courierCharge) > 0) chargesRowsHtml += `<tr><td colspan="4" style="text-align:right;color:#475569;">Delivery / Courier Charges</td><td style="text-align:right;">&#8377;${Math.round(Number(ord.courierCharge)).toLocaleString('en-IN')}</td></tr>`;
+      } else if (extraCharges > 0) {
+        chargesRowsHtml += `<tr><td colspan="4" style="text-align:right;color:#475569;">Taxes (GST), Packing &amp; Delivery Charges</td><td style="text-align:right;">&#8377;${extraCharges.toLocaleString('en-IN')}</td></tr>`;
+      }
+    }
+
+    const receiptHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Payment Receipt - ${esc(ord.orderId)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 10mm; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      font-size: 12px;
+      line-height: 1.45;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .receipt-sheet {
+      width: 100%;
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 18px 20px;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+    }
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      border-bottom: 2.5px solid #0f766e;
+      padding-bottom: 12px;
+      margin-bottom: 14px;
+      gap: 16px;
+    }
+    .company-name { font-size: 20px; font-weight: 900; color: #0f172a; margin: 0 0 4px 0; }
+    .company-meta { font-size: 11px; color: #475569; margin: 0; }
+    .doc-badge {
+      background: #0f766e;
+      color: #ffffff;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-weight: 800;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      display: inline-block;
+      margin-bottom: 6px;
+    }
+    .status-pill {
+      display: inline-block;
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #86efac;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 11px;
+    }
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .info-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 11.5px;
+    }
+    .info-box h4 {
+      margin: 0 0 6px 0;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #0f766e;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 4px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 14px;
+      font-size: 11.5px;
+    }
+    th {
+      background: #0f766e;
+      color: #ffffff;
+      padding: 8px 10px;
+      text-align: left;
+      font-weight: 800;
+    }
+    td {
+      padding: 8px 10px;
+      border-bottom: 1px solid #e2e8f0;
+      vertical-align: top;
+    }
+    .total-row td {
+      background: #f0fdf4;
+      border-top: 2px solid #0f766e;
+      border-bottom: 2px solid #0f766e;
+      font-size: 14px;
+      font-weight: 900;
+      color: #0f172a;
+    }
+    .footer-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      margin-top: 20px;
+      padding-top: 12px;
+      border-top: 1px dashed #cbd5e1;
+      font-size: 11px;
+      color: #475569;
+    }
+    .sign-box {
+      text-align: right;
+      min-width: 190px;
+    }
+    .sign-line {
+      border-top: 1px solid #0f172a;
+      margin-top: 28px;
+      padding-top: 4px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+  </style>
+</head>
+<body>
+  <div class="receipt-sheet">
+    <div class="header-row">
+      <div>
+        <h1 class="company-name">${esc(companyName)}</h1>
+        ${companyAddress ? `<p class="company-meta">${esc(companyAddress)}</p>` : ''}
+        <p class="company-meta">Phone: ${esc(companyPhone)} | Email: ${esc(companyEmail)}</p>
+        ${companyGstin ? `<p class="company-meta"><b>GSTIN:</b> ${esc(companyGstin)}</p>` : ''}
+      </div>
+      <div style="text-align:right;">
+        <div class="doc-badge">Official Payment Receipt &amp; Tax Invoice</div><br/>
+        <div class="status-pill">&#10004; ${esc(paymentStatus)}</div>
+      </div>
+    </div>
+
+    <div class="info-grid">
+      <div class="info-box">
+        <h4>Receipt &amp; Transaction Details</h4>
+        <div><b>Receipt / Order ID:</b> ${esc(ord.orderId)}</div>
+        <div><b>Transaction Ref (UTR):</b> ${esc(txnRef)}</div>
+        <div><b>Date:</b> ${esc(orderDate)}</div>
+        <div><b>Payment Method:</b> ${esc(paymentMethod)}</div>
+      </div>
+      <div class="info-box">
+        <h4>Customer &amp; Delivery Details</h4>
+        <div><b>Customer Name:</b> ${esc(ord.customerName || 'Valued Customer')}</div>
+        <div><b>Phone / WhatsApp:</b> ${esc(ord.phone || '—')}</div>
+        ${ord.gstin ? `<div><b>Customer GSTIN:</b> ${esc(ord.gstin)}</div>` : ''}
+        <div><b>Delivery Address:</b> ${esc(ord.deliveryAddress || '—')}${ord.pincode ? ` - ${esc(ord.pincode)}` : ''}</div>
+      </div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width:42px;text-align:center;">#</th>
+          <th>Product / Item Description</th>
+          <th style="width:110px;text-align:center;">Qty &amp; Unit</th>
+          <th style="width:110px;text-align:right;">Unit Price</th>
+          <th style="width:120px;text-align:right;">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${itemRowsHtml}
+        ${chargesRowsHtml}
+        <tr class="total-row">
+          <td colspan="4" style="text-align:right;">TOTAL AMOUNT PAID</td>
+          <td style="text-align:right;">&#8377;${Math.round(totalPaid).toLocaleString('en-IN')}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="footer-row">
+      <div style="max-width:60%;">
+        <b>Terms &amp; Confirmation:</b><br/>
+        This is a system-generated official payment receipt &amp; tax invoice with verified transaction reference.<br/>
+        Thank you for trading with ${esc(companyName)}.
+      </div>
+      <div class="sign-box">
+        <div style="font-size:10px;color:#0f766e;font-weight:800;">VERIFIED &amp; AUTHORIZED</div>
+        <div class="sign-line">For ${esc(companyName)}</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    try {
+      const existingFrame = document.getElementById('atsondika-receipt-print-frame');
+      if (existingFrame && existingFrame.parentNode) existingFrame.parentNode.removeChild(existingFrame);
+
+      const iframe = document.createElement('iframe');
+      iframe.id = 'atsondika-receipt-print-frame';
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.style.opacity = '0';
+      iframe.style.pointerEvents = 'none';
+      document.body.appendChild(iframe);
+
+      const frameWin = iframe.contentWindow;
+      const frameDoc = frameWin && frameWin.document;
+      if (frameDoc) {
+        frameDoc.open();
+        frameDoc.write(receiptHtml);
+        frameDoc.close();
+
+        const cleanup = () => {
+          setTimeout(() => {
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+          }, 500);
+        };
+        frameWin.onafterprint = cleanup;
+        setTimeout(() => {
+          try {
+            frameWin.focus();
+            frameWin.print();
+          } catch (err) {
+            cleanup();
+          }
+        }, 180);
+        setTimeout(cleanup, 120000);
+        return;
+      }
+    } catch (e) {}
+
+    const printWin = window.open('', '_blank', 'width=900,height=850');
+    if (printWin) {
+      printWin.document.open();
+      printWin.document.write(receiptHtml);
+      printWin.document.close();
+      printWin.onafterprint = () => printWin.close();
+      setTimeout(() => {
+        printWin.focus();
+        printWin.print();
+      }, 250);
+    }
+  };
 
   return (
     <>
@@ -11805,7 +12119,7 @@ export default function Modals() {
                             {ord.orderId}
                           </h4>
                           <div style={{ fontSize: '0.74rem', color: 'var(--text-sub)', marginTop: '2px' }}>
-                            📅 Date: {ord.date} | 💳 Method: <strong style={{ color: 'var(--text-main)' }}>{ord.paymentMethod}</strong>
+                            📅 Date: {ord.date || ord.orderDate || '—'} | 💳 Method: <strong style={{ color: 'var(--text-main)' }}>{ord.paymentMethod}</strong>
                           </div>
                         </div>
 
@@ -11873,21 +12187,33 @@ export default function Modals() {
                           Total Paid: {'₹' + (ord.totalAmount ? Number(ord.totalAmount).toLocaleString('en-IN') : '0')}
                         </div>
 
-                        <div style={{ display: 'flex', gap: '8px' }}>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                           <button
                             type="button"
                             className="btn-secondary"
                             style={{ fontSize: '0.78rem', padding: '6px 12px' }}
-                            onClick={() => window.print()}
+                            onClick={() => handlePrintPaymentReceipt(ord)}
                           >
                             🖨️ {currentLang === 'gu' ? 'પ્રિન્ટ / PDF' : 'Print / Download Receipt'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ fontSize: '0.78rem', padding: '6px 12px', borderColor: 'rgba(56, 189, 248, 0.5)', color: '#38bdf8' }}
+                            onClick={() => {
+                              if (setTrackerTargetOrderId) setTrackerTargetOrderId(ord.orderId || '');
+                              setActiveModal(null);
+                              if (setIsOrderTrackerOpen) setIsOrderTrackerOpen(true);
+                            }}
+                          >
+                            🚚 {currentLang === 'gu' ? 'ટ્રેક કરો' : 'Track Shipment'}
                           </button>
                           <button
                             type="button"
                             className="btn-primary"
                             style={{ fontSize: '0.78rem', padding: '6px 12px', background: 'linear-gradient(135deg, #10b981, #059669)' }}
                             onClick={() => {
-                              const shareText = `*PAYMENT RECEIPT - ${ord.orderId}*\nCustomer: ${ord.customerName}\nAmount Paid: ₹${ord.totalAmount}\nTxn Ref: ${ord.utrRef}\nStatus: ${ord.paymentStatus}\nWebsite: https://atsondika-global-trade.pages.dev`;
+                              const shareText = `*PAYMENT RECEIPT - ${ord.orderId}*\nCustomer: ${ord.customerName}\nAmount Paid: ₹${ord.totalAmount}\nTxn Ref: ${ord.utrRef || ('TXN-' + (ord.orderId || '').replace(/[^0-9]/g, ''))}\nStatus: ${ord.paymentStatus}\nWebsite: https://atsondika-global-trade.pages.dev`;
                               window.open(`https://wa.me/?text=${encodeURIComponent(shareText)}`, '_blank');
                             }}
                           >

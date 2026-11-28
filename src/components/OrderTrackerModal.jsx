@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { getGlobalGatewayName } from '../utils/paymentHelpers';
 
@@ -47,12 +47,131 @@ const DEMO_ORDERS = [
   }
 ];
 
-export default function OrderTrackerModal() {
-  const { isOrderTrackerOpen, setIsOrderTrackerOpen, t, sampleRequestsList, paymentGatewaysConfig } = useApp();
+const loadLocalCustomerOrders = () => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('site_customer_orders_v1') || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+};
 
+const formatLocalOrderForTracker = (ord) => {
+  const orderDate = ord.date || ord.orderDate || new Date().toLocaleDateString('en-IN');
+  const txnRef = ord.utrRef || ('TXN-' + String(ord.orderId || '').replace(/[^0-9]/g, ''));
+  const itemsText = (Array.isArray(ord.items) && ord.items.length > 0)
+    ? ord.items.map(it => `${it.name} (${it.qty} ${it.unit || 'pcs'})`).join(', ')
+    : 'Local Trade Order';
+  const totalFormatted = `₹${Number(ord.totalAmount || 0).toLocaleString('en-IN')}`;
+  const isCod = String(ord.paymentMethod || '').toUpperCase() === 'COD';
+
+  return {
+    id: ord.orderId,
+    blNumber: txnRef,
+    containerNo: `${ord.paymentMethod || 'ONLINE'} • ${ord.paymentStatus || 'PAID'}`,
+    client: `${ord.customerName || 'Valued Customer'}${ord.phone ? ` (${ord.phone})` : ''}`,
+    destination: `${ord.deliveryAddress || 'Customer Delivery Address'}${ord.pincode ? ` - ${ord.pincode}` : ''}`,
+    vessel: ord.company || 'Atsondika Express Logistics',
+    product: itemsText,
+    quantity: `Total Paid: ${totalFormatted}`,
+    status: isCod ? 'COD_CONFIRMED' : 'PAYMENT_CONFIRMED',
+    progress: 40,
+    eta: '2 - 4 Business Days',
+    isLocalOrder: true,
+    paymentStatus: ord.paymentStatus || 'PAID (Successful)',
+    timeline: [
+      {
+        step: 1,
+        title: 'Order Placed & Confirmed',
+        date: orderDate,
+        status: 'completed',
+        desc: `Order ${ord.orderId} confirmed for ${ord.customerName || 'Customer'}.`
+      },
+      {
+        step: 2,
+        title: isCod ? 'COD Verification Confirmed' : `Payment Confirmed (${ord.paymentMethod || 'ONLINE'})`,
+        date: orderDate,
+        status: 'completed',
+        desc: isCod
+          ? `Cash on Delivery verified. Payable on delivery: ${totalFormatted}.`
+          : `Paid ${totalFormatted} successfully. Transaction Ref: ${txnRef}.`
+      },
+      {
+        step: 3,
+        title: 'Quality Check & Dispatch Packaging',
+        date: 'In Progress',
+        status: 'active',
+        desc: `Preparing & packing ${itemsText} at warehouse.`
+      },
+      {
+        step: 4,
+        title: 'Dispatched via Local Courier / Transport',
+        date: 'Scheduled',
+        status: 'pending',
+        desc: `Dispatching to ${ord.deliveryAddress || 'delivery address'}${ord.pincode ? ` (${ord.pincode})` : ''}.`
+      },
+      {
+        step: 5,
+        title: 'Delivered to Customer',
+        date: 'Est. 2 - 4 Days',
+        status: 'pending',
+        desc: `Final handover to ${ord.customerName || 'Customer'}.`
+      }
+    ]
+  };
+};
+
+export default function OrderTrackerModal() {
+  const {
+    isOrderTrackerOpen,
+    setIsOrderTrackerOpen,
+    trackerTargetOrderId,
+    setTrackerTargetOrderId,
+    t,
+    sampleRequestsList,
+    paymentGatewaysConfig
+  } = useApp();
+
+  const [localOrders, setLocalOrders] = useState([]);
   const [searchQuery, setSearchQuery] = useState('EXP-2026-8801');
   const [activeOrder, setActiveOrder] = useState(DEMO_ORDERS[0]);
   const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(() => {
+    if (!isOrderTrackerOpen) return;
+    const savedLocal = loadLocalCustomerOrders();
+    setLocalOrders(savedLocal);
+    setErrorMessage('');
+
+    const target = (trackerTargetOrderId || '').trim().toUpperCase();
+    if (target) {
+      const localMatch = savedLocal.find(o => String(o.orderId || '').toUpperCase() === target);
+      if (localMatch) {
+        const formatted = formatLocalOrderForTracker(localMatch);
+        setActiveOrder(formatted);
+        setSearchQuery(formatted.id);
+        if (setTrackerTargetOrderId) setTrackerTargetOrderId('');
+        return;
+      }
+      const demoMatch = DEMO_ORDERS.find(o => o.id.toUpperCase() === target);
+      if (demoMatch) {
+        setActiveOrder(demoMatch);
+        setSearchQuery(demoMatch.id);
+        if (setTrackerTargetOrderId) setTrackerTargetOrderId('');
+        return;
+      }
+      if (setTrackerTargetOrderId) setTrackerTargetOrderId('');
+    }
+
+    if (savedLocal.length > 0 && savedLocal[0].orderId) {
+      const latest = formatLocalOrderForTracker(savedLocal[0]);
+      setActiveOrder(latest);
+      setSearchQuery(latest.id);
+    } else {
+      setActiveOrder(DEMO_ORDERS[0]);
+      setSearchQuery(DEMO_ORDERS[0].id);
+    }
+  }, [isOrderTrackerOpen, trackerTargetOrderId]);
 
   if (!isOrderTrackerOpen) return null;
 
@@ -60,6 +179,10 @@ export default function OrderTrackerModal() {
     e.preventDefault();
     setErrorMessage('');
     const query = searchQuery.trim().toUpperCase();
+    if (!query) {
+      setErrorMessage('⚠️ Please enter an Order ID, Transaction Ref, Container No., or Sample ID.');
+      return;
+    }
 
     // 1. Check Demo FCL/LCL Container Orders
     let found = DEMO_ORDERS.find(
@@ -69,7 +192,24 @@ export default function OrderTrackerModal() {
            o.client.toUpperCase().includes(query)
     );
 
-    // 2. Check B2B Air Express Sample Requests
+    // 2. Check Confirmed Local Trade Orders (site_customer_orders_v1)
+    const freshLocalOrders = loadLocalCustomerOrders();
+    setLocalOrders(freshLocalOrders);
+    if (!found && freshLocalOrders.length > 0) {
+      const localMatch = freshLocalOrders.find(o => {
+        const orderId = String(o.orderId || '').toUpperCase();
+        const utrRef = String(o.utrRef || '').toUpperCase();
+        const custName = String(o.customerName || '').toUpperCase();
+        const phone = String(o.phone || '').toUpperCase();
+        const itemsMatch = Array.isArray(o.items) && o.items.some(it => String(it.name || '').toUpperCase().includes(query));
+        return orderId.includes(query) || utrRef.includes(query) || custName.includes(query) || phone.includes(query) || itemsMatch;
+      });
+      if (localMatch) {
+        found = formatLocalOrderForTracker(localMatch);
+      }
+    }
+
+    // 3. Check B2B Air Express Sample Requests
     if (!found && Array.isArray(sampleRequestsList)) {
       const sampleMatch = sampleRequestsList.find(
         s => (s.id || '').toUpperCase().includes(query) ||
@@ -110,28 +250,44 @@ export default function OrderTrackerModal() {
     if (found) {
       setActiveOrder(found);
     } else {
-      setErrorMessage(`⚠️ No active shipment found matching "${query}". Try Container: "EXP-2026-8801" or Sample ID: "SMP-2026-8942".`);
+      const sampleHint = freshLocalOrders.length > 0 ? ` Your Order: "${freshLocalOrders[0].orderId}",` : '';
+      setErrorMessage(`⚠️ No active shipment found matching "${query}". Try${sampleHint} Container: "EXP-2026-8801" or Sample ID: "SMP-2026-8942".`);
     }
   };
 
   return (
-    <div className="modal-backdrop" onClick={() => setIsOrderTrackerOpen(false)}>
-      <div className="modal-card tracker-modal-card" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop show" style={{ zIndex: 99999 }} onClick={() => setIsOrderTrackerOpen(false)}>
+      <div className="modal-card tracker-modal-card" style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
         {/* Header */}
-        <div className="modal-header">
+        <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <span style={{ fontSize: '2rem' }}>🌐</span>
             <div>
               <h3 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 900 }}>Realtime Shipment & Order Tracker</h3>
               <span style={{ fontSize: '0.82rem', color: 'var(--text-sub)' }}>
-                Amazon / Flipkart Style Global Container & BL Tracking System
+                Amazon / Flipkart Style Global Container & Local Order Tracking System
               </span>
             </div>
           </div>
           <button
+            type="button"
             className="modal-close-btn"
             onClick={() => setIsOrderTrackerOpen(false)}
             aria-label="Close Tracker"
+            style={{
+              width: '36px',
+              height: '36px',
+              borderRadius: '50%',
+              background: 'rgba(255,255,255,0.1)',
+              border: '1px solid rgba(255,255,255,0.25)',
+              color: '#ffffff',
+              fontSize: '1.2rem',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              flexShrink: 0
+            }}
           >
             ✕
           </button>
@@ -139,13 +295,13 @@ export default function OrderTrackerModal() {
 
         {/* Search Bar */}
         <div className="tracker-search-container">
-          <form onSubmit={handleSearchOrder} style={{ display: 'flex', gap: '10px' }}>
+          <form onSubmit={handleSearchOrder} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             <input
               type="text"
               className="tracker-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Enter Container Order (EXP-2026-8801) or Sample ID (SMP-2026-8942)..."
+              placeholder="Enter Order ID (ORD-LOCAL-...), Container (EXP-2026-8801) or Sample ID..."
             />
             <button type="submit" className="btn-primary" style={{ minWidth: '140px' }}>
               🔍 Track Live
@@ -158,13 +314,34 @@ export default function OrderTrackerModal() {
             </div>
           )}
 
+          {localOrders.length > 0 && (
+            <div className="tracker-quick-demos">
+              <span style={{ fontSize: '0.8rem', color: '#4ade80', fontWeight: 800 }}>Your Paid Orders:</span>
+              {localOrders.slice(0, 5).map((ord, idx) => (
+                <button
+                  key={ord.orderId || idx}
+                  type="button"
+                  className={`demo-pill ${activeOrder?.id === ord.orderId ? 'active' : ''}`}
+                  onClick={() => {
+                    const formatted = formatLocalOrderForTracker(ord);
+                    setSearchQuery(formatted.id);
+                    setActiveOrder(formatted);
+                    setErrorMessage('');
+                  }}
+                >
+                  ✅ {ord.orderId} ({ord.customerName || 'Order'})
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="tracker-quick-demos">
             <span style={{ fontSize: '0.8rem', color: 'var(--text-sub)' }}>Quick Demos:</span>
             {DEMO_ORDERS.map(demo => (
               <button
                 key={demo.id}
                 type="button"
-                className={`demo-pill ${activeOrder.id === demo.id ? 'active' : ''}`}
+                className={`demo-pill ${activeOrder?.id === demo.id ? 'active' : ''}`}
                 onClick={() => {
                   setSearchQuery(demo.id);
                   setActiveOrder(demo);
@@ -184,26 +361,35 @@ export default function OrderTrackerModal() {
             <div className="tracker-overview-card">
               <div className="tracker-overview-grid">
                 <div>
-                  <span className="tracker-label">Order Reference</span>
+                  <span className="tracker-label">{activeOrder.isLocalOrder ? 'Order / Receipt ID' : 'Order Reference'}</span>
                   <div className="tracker-val" style={{ color: 'var(--accent-teal)' }}>{activeOrder.id}</div>
                 </div>
                 <div>
-                  <span className="tracker-label">Bill of Lading (BL)</span>
+                  <span className="tracker-label">{activeOrder.isLocalOrder ? 'Transaction / UTR Ref' : 'Bill of Lading (BL)'}</span>
                   <div className="tracker-val">{activeOrder.blNumber}</div>
                 </div>
                 <div>
-                  <span className="tracker-label">Container Seal No.</span>
+                  <span className="tracker-label">{activeOrder.isLocalOrder ? 'Payment & Status' : 'Container Seal No.'}</span>
                   <div className="tracker-val">{activeOrder.containerNo}</div>
                 </div>
                 <div>
-                  <span className="tracker-label">Vessel & Voyage</span>
+                  <span className="tracker-label">{activeOrder.isLocalOrder ? 'Dispatch Logistics' : 'Vessel & Voyage'}</span>
                   <div className="tracker-val">{activeOrder.vessel}</div>
                 </div>
               </div>
 
+              {activeOrder.isLocalOrder && (
+                <div style={{ marginTop: '12px', fontSize: '0.82rem', color: 'var(--text-sub)' }}>
+                  <span>👤 <b>Customer:</b> {activeOrder.client}</span>
+                  {activeOrder.destination && (
+                    <span style={{ marginLeft: '14px' }}>📍 <b>Destination:</b> {activeOrder.destination}</span>
+                  )}
+                </div>
+              )}
+
               <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid rgba(255,255,255,0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
                 <div>
-                  <span className="tracker-label">Product Cargo</span>
+                  <span className="tracker-label">{activeOrder.isLocalOrder ? 'Ordered Items' : 'Product Cargo'}</span>
                   <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{activeOrder.product}</div>
                   <span style={{ fontSize: '0.8rem', color: 'var(--text-sub)' }}>{activeOrder.quantity}</span>
                 </div>
@@ -213,22 +399,33 @@ export default function OrderTrackerModal() {
                 </div>
               </div>
 
-              {/* SKYDO GLOBAL INWARD REMITTANCE & FIRA STATUS BADGE */}
-              <div style={{ marginTop: '14px', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '10px 14px', borderRadius: '12px', fontSize: '0.78rem', color: '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <strong style={{ color: 'white', display: 'block' }}>🌐 {getGlobalGatewayName(paymentGatewaysConfig?.global)} B2B Inward Remittance Verified</strong>
-                  <span>RBI PA-CB Certified • 0% Forex Markup • FIRA Receipt Issued</span>
+              {activeOrder.isLocalOrder ? (
+                <div style={{ marginTop: '14px', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '10px 14px', borderRadius: '12px', fontSize: '0.78rem', color: '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                  <div>
+                    <strong style={{ color: 'white', display: 'block' }}>✅ Verified Order Payment & Dispatch Active</strong>
+                    <span>{activeOrder.paymentStatus} • Ref: {activeOrder.blNumber}</span>
+                  </div>
+                  <span style={{ background: 'rgba(52,211,153,0.2)', color: '#34d399', padding: '4px 10px', borderRadius: '8px', fontWeight: 800, fontSize: '0.75rem' }}>
+                    ✓ Receipt Verified
+                  </span>
                 </div>
-                <span style={{ background: 'rgba(52,211,153,0.2)', color: '#34d399', padding: '4px 10px', borderRadius: '8px', fontWeight: 800, fontSize: '0.75rem' }}>
-                  ✓ FIRA Ready
-                </span>
-              </div>
+              ) : (
+                <div style={{ marginTop: '14px', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '10px 14px', borderRadius: '12px', fontSize: '0.78rem', color: '#6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                  <div>
+                    <strong style={{ color: 'white', display: 'block' }}>🌐 {getGlobalGatewayName(paymentGatewaysConfig?.global)} B2B Inward Remittance Verified</strong>
+                    <span>RBI PA-CB Certified • 0% Forex Markup • FIRA Receipt Issued</span>
+                  </div>
+                  <span style={{ background: 'rgba(52,211,153,0.2)', color: '#34d399', padding: '4px 10px', borderRadius: '8px', fontWeight: 800, fontSize: '0.75rem' }}>
+                    ✓ FIRA Ready
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Progress Bar */}
             <div style={{ margin: '24px 0 16px 0' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', fontSize: '0.85rem', fontWeight: 800 }}>
-                <span>Shipment Status: <span style={{ color: '#2dd4bf' }}>{activeOrder.status.replace('_', ' ')}</span></span>
+                <span>Shipment Status: <span style={{ color: '#2dd4bf' }}>{activeOrder.status.replace(/_/g, ' ')}</span></span>
                 <span>{activeOrder.progress}% Completed</span>
               </div>
               <div className="tracker-progress-track">
@@ -236,23 +433,25 @@ export default function OrderTrackerModal() {
                   className="tracker-progress-fill"
                   style={{ width: `${activeOrder.progress}%` }}
                 >
-                  <div className="tracker-ship-icon">🚢</div>
+                  <div className="tracker-ship-icon">{activeOrder.isLocalOrder ? '🚚' : '🚢'}</div>
                 </div>
               </div>
             </div>
 
             {/* Timeline Steps */}
             <div className="tracker-timeline">
-              <h4 style={{ margin: '0 0 16px 0', fontSize: '1rem', fontWeight: 800 }}>Live Container Journey Timeline</h4>
+              <h4 style={{ margin: '0 0 16px 0', fontSize: '1rem', fontWeight: 800 }}>
+                {activeOrder.isLocalOrder ? 'Live Order & Delivery Timeline' : 'Live Container Journey Timeline'}
+              </h4>
 
               <div className="timeline-container">
                 {activeOrder.timeline.map((step) => (
                   <div key={step.step} className={`timeline-step ${step.status}`}>
                     <div className="step-badge">
-                      {step.status === 'completed' ? '✓' : step.status === 'active' ? '🚢' : step.step}
+                      {step.status === 'completed' ? '✓' : step.status === 'active' ? (activeOrder.isLocalOrder ? '🚚' : '🚢') : step.step}
                     </div>
                     <div className="step-content">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
                         <h5 className="step-title">{step.title}</h5>
                         <span className="step-date">{step.date}</span>
                       </div>

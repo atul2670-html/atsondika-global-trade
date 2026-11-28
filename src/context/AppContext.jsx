@@ -476,6 +476,7 @@ export function AppProvider({ children }) {
 
   // Live Shipment & Order Tracker State
   const [isOrderTrackerOpen, setIsOrderTrackerOpen] = useState(false);
+  const [trackerTargetOrderId, setTrackerTargetOrderId] = useState('');
 
   useEffect(() => {
     try { localStorage.setItem('site_rfq_cart_items_v1', JSON.stringify(rfqCartItems)); }
@@ -3519,6 +3520,7 @@ export function AppProvider({ children }) {
       rfqCartItems, addToRfqCart, removeFromRfqCart, updateRfqCartQuantity, updateRfqCartUnit, clearRfqCart,
       isRfqDrawerOpen, setIsRfqDrawerOpen,
       isOrderTrackerOpen, setIsOrderTrackerOpen,
+      trackerTargetOrderId, setTrackerTargetOrderId,
       activeModal, setActiveModal,
       editingProductId, setEditingProductId,
       editingCertId, setEditingCertId,
