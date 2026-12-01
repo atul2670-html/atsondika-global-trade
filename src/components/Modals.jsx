@@ -12146,12 +12146,10 @@ export default function Modals() {
                   {savedOrders.map((ord, idx) => (
                     <div
                       key={ord.orderId || idx}
+                      className="local-order-card"
                       style={{
-                        background: 'rgba(15, 23, 42, 0.95)',
                         border: '1px solid var(--primary-teal-glow)',
-                        borderRadius: '16px',
-                        padding: '18px',
-                        boxShadow: '0 10px 30px rgba(0,0,0,0.5)'
+                        boxShadow: '0 10px 30px rgba(0,0,0,0.35)'
                       }}
                     >
                       {/* Top Order Row */}
@@ -12193,7 +12191,7 @@ export default function Modals() {
                       </div>
 
                       {/* Customer Details */}
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', fontSize: '0.82rem', color: 'var(--text-main)', marginBottom: '14px', background: 'var(--bg-deep)', padding: '10px', borderRadius: '10px', border: '1px solid var(--border-glass)' }}>
+                      <div className="local-order-details-box" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', fontSize: '0.82rem', color: 'var(--text-main)', marginBottom: '14px' }}>
                         <div>
                           <div>👤 <b>Customer Name:</b> {ord.customerName}</div>
                           <div>📞 <b>Phone / WhatsApp:</b> {ord.phone}</div>

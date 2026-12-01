@@ -373,17 +373,12 @@ export default function LocalOrderManagerModal() {
               return (
                 <div
                   key={ord.orderId || idx}
-                  style={{
-                    background: 'rgba(15, 23, 42, 0.85)',
-                    border: '1px solid var(--border-glass)',
-                    borderRadius: '14px',
-                    padding: '14px 16px'
-                  }}
+                  className="local-order-card"
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <strong style={{ color: '#facc15', fontSize: '1.05rem' }}>{ord.orderId}</strong>
+                        <strong className="order-id-highlight" style={{ color: '#facc15', fontSize: '1.05rem' }}>{ord.orderId}</strong>
                         <span style={{
                           padding: '3px 10px',
                           borderRadius: '999px',
@@ -409,8 +404,8 @@ export default function LocalOrderManagerModal() {
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: '4px' }}>
-                        📅 {ord.date || ord.orderDate || '—'} | 💳 {ord.paymentMethod || 'ONLINE'} ({ord.paymentStatus || 'PAID'}) | 💰 <strong style={{ color: '#4ade80' }}>₹{Number(ord.totalAmount || 0).toLocaleString('en-IN')}</strong>
+                      <div className="order-meta-sub" style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: '4px' }}>
+                        📅 {ord.date || ord.orderDate || '—'} | 💳 {ord.paymentMethod || 'ONLINE'} ({ord.paymentStatus || 'PAID'}) | 💰 <strong className="order-amount-highlight" style={{ color: '#4ade80' }}>₹{Number(ord.totalAmount || 0).toLocaleString('en-IN')}</strong>
                       </div>
                     </div>
 
@@ -455,7 +450,7 @@ export default function LocalOrderManagerModal() {
                     </div>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', fontSize: '0.8rem', background: 'rgba(255,255,255,0.03)', padding: '10px', borderRadius: '10px' }}>
+                  <div className="local-order-details-box" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', fontSize: '0.8rem' }}>
                     <div>
                       <div>👤 <b>Customer:</b> {ord.customerName}</div>
                       <div>📞 <b>Mobile:</b> {ord.phone || '—'}{ord.whatsappPhone && ord.whatsappPhone !== ord.phone ? ` | 💬 ${ord.whatsappPhone}` : ''}</div>
@@ -503,8 +498,10 @@ export default function LocalOrderManagerModal() {
                 </h4>
                 <button
                   type="button"
+                  className="modal-close"
                   onClick={() => setEditingOrder(null)}
-                  style={{ background: 'none', border: 'none', color: '#fff', fontSize: '1.3rem', cursor: 'pointer' }}
+                  style={{ position: 'static', fontSize: '1.35rem', lineHeight: 1 }}
+                  aria-label="Close Update Dispatch"
                 >
                   ✕
                 </button>

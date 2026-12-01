@@ -3209,6 +3209,11 @@ body.light-theme .admin-pg-subtitle {
   color: #475569 !important;
 }
 
+body.light-theme .admin-pg-card {
+  background: #f8fafc !important;
+  border: 1px solid #cbd5e1 !important;
+}
+
 body.light-theme .admin-pg-card.local-pg-card {
   background: #f0f7ff !important;
   border: 1px solid #bfdbfe !important;
@@ -3943,6 +3948,71 @@ body.light-theme .tracker-input {
   background: rgba(56, 189, 248, 0.2);
   color: #38bdf8;
   border-color: #38bdf8;
+}
+
+body.light-theme .demo-pill {
+  background: #f1f5f9 !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #334155 !important;
+}
+
+body.light-theme .demo-pill.active,
+body.light-theme .demo-pill:hover {
+  background: #e0f2fe !important;
+  color: #0369a1 !important;
+  border-color: #0284c7 !important;
+}
+
+/* Local Orders & Payment Receipt Cards (Dark + Light Theme Contrast) */
+.local-order-card {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid var(--border-glass);
+  border-radius: 16px;
+  padding: 16px 18px;
+  color: #f8fafc;
+}
+
+.local-order-details-box {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+body.light-theme .local-order-card {
+  background: #f8fafc !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #0f172a !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06) !important;
+}
+
+body.light-theme .local-order-details-box {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+body.light-theme .local-order-card .order-id-highlight {
+  color: #b45309 !important;
+}
+
+body.light-theme .local-order-card .order-amount-highlight {
+  color: #047857 !important;
+}
+
+body.light-theme .local-order-card .order-meta-sub {
+  color: #475569 !important;
+}
+
+body.light-theme .local-order-card .btn-secondary {
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+  border: 1px solid #94a3b8 !important;
+}
+
+body.light-theme .local-order-card .btn-secondary:hover {
+  background: #cbd5e1 !important;
+  color: #0f172a !important;
 }
 
 .tracker-overview-card {
