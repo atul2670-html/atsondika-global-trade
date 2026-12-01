@@ -37,6 +37,7 @@ export default function SampleManagerModal() {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingSample, setEditingSample] = useState(null);
   const [invoicePreviewSample, setInvoicePreviewSample] = useState(null);
+  const [useCustomSampleCourier, setUseCustomSampleCourier] = useState(false);
 
   // Dispatch Edit Form State
   const [dispatchData, setDispatchData] = useState({
@@ -73,14 +74,18 @@ export default function SampleManagerModal() {
     delivered: samples.filter(s => s.status === 'delivered').length
   };
 
+  const courierChoices = getMergedCourierChoices(courierGatewaysConfig);
+
   const handleOpenDispatch = (sample) => {
     const linkedIntlCourier = (courierGatewaysConfig?.international?.status === 'active' && courierGatewaysConfig?.automation?.autoSelectLinkedCourier !== false)
       ? getCourierDisplayName(courierGatewaysConfig.international.provider, courierGatewaysConfig.international.customName)
       : 'DHL Express';
+    const initialCourier = sample.courierName || linkedIntlCourier;
+    setUseCustomSampleCourier(Boolean(initialCourier && !courierChoices.includes(initialCourier)));
     setEditingSample(sample);
     setDispatchData({
       status: sample.status === 'pending' ? 'approved' : (sample.status || 'dispatched'),
-      courierName: sample.courierName || linkedIntlCourier,
+      courierName: initialCourier,
       trackingNumber: sample.trackingNumber || '',
       dispatchedDate: sample.dispatchedDate || new Date().toISOString().split('T')[0],
       adminNotes: sample.notes || ''
@@ -891,17 +896,35 @@ export default function SampleManagerModal() {
             <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '4px' }}>
               Courier Carrier:
             </label>
-            <input
-              type="text"
-              list="b2b-courier-presets"
+            <select
               className="form-control"
-              placeholder="e.g. DHL Express Worldwide / FedEx"
-              value={dispatchData.courierName}
-              onChange={(e) => setDispatchData({ ...dispatchData, courierName: e.target.value })}
-            />
-            <datalist id="b2b-courier-presets">
-              {getMergedCourierChoices(courierGatewaysConfig).map(c => <option key={c} value={c} />)}
-            </datalist>
+              value={useCustomSampleCourier || (dispatchData.courierName && !courierChoices.includes(dispatchData.courierName)) ? '__custom__' : (dispatchData.courierName || courierChoices[0] || '')}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === '__custom__') {
+                  setUseCustomSampleCourier(true);
+                  setDispatchData({ ...dispatchData, courierName: '' });
+                } else {
+                  setUseCustomSampleCourier(false);
+                  setDispatchData({ ...dispatchData, courierName: val });
+                }
+              }}
+            >
+              {courierChoices.map(c => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+              <option value="__custom__">✏️ Custom / Other Courier</option>
+            </select>
+            {(useCustomSampleCourier || (dispatchData.courierName && !courierChoices.includes(dispatchData.courierName))) && (
+              <input
+                type="text"
+                className="form-control"
+                style={{ marginTop: '8px' }}
+                placeholder="Type custom courier carrier..."
+                value={dispatchData.courierName}
+                onChange={(e) => setDispatchData({ ...dispatchData, courierName: e.target.value })}
+              />
+            )}
           </div>
 
           <div style={{ marginBottom: '12px' }}>

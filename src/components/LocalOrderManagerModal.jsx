@@ -88,8 +88,11 @@ export default function LocalOrderManagerModal() {
     otpVerifyInput: ''
   });
   const [otpError, setOtpError] = useState('');
+  const [useCustomCourier, setUseCustomCourier] = useState(false);
 
   if (activeModal !== 'admin_local_orders') return null;
+
+  const courierChoices = getMergedCourierChoices(courierGatewaysConfig);
 
   const orders = Array.isArray(customerOrdersList) ? customerOrdersList : [];
 
@@ -138,9 +141,11 @@ export default function LocalOrderManagerModal() {
       : 'BlueDart Express';
     setEditingOrder({ ...ord, deliveryOtp: ensuredOtp });
     setOtpError('');
+    const initialCourier = ord.courierName || defaultLinkedCourier;
+    setUseCustomCourier(Boolean(initialCourier && !courierChoices.includes(initialCourier)));
     setFormState({
       dispatchStatus: nextStage,
-      courierName: ord.courierName || defaultLinkedCourier,
+      courierName: initialCourier,
       trackingNumber: ord.trackingNumber || '',
       stageDate: new Date().toISOString().split('T')[0],
       dispatchNotes: ord.dispatchNotes || '',
@@ -526,18 +531,36 @@ export default function LocalOrderManagerModal() {
 
                 <div>
                   <label className="form-label" style={{ display: 'block', marginBottom: '4px' }}>Courier / Transport Name</label>
-                  <input
-                    type="text"
-                    list="local-courier-presets"
+                  <select
                     className="tracker-input"
                     style={{ width: '100%' }}
-                    value={formState.courierName}
-                    onChange={(e) => setFormState(prev => ({ ...prev, courierName: e.target.value }))}
-                    placeholder="e.g. BlueDart, DTDC, VRL Logistics..."
-                  />
-                  <datalist id="local-courier-presets">
-                    {getMergedCourierChoices(courierGatewaysConfig).map(c => <option key={c} value={c} />)}
-                  </datalist>
+                    value={useCustomCourier || (formState.courierName && !courierChoices.includes(formState.courierName)) ? '__custom__' : (formState.courierName || courierChoices[0] || '')}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__custom__') {
+                        setUseCustomCourier(true);
+                        setFormState(prev => ({ ...prev, courierName: '' }));
+                      } else {
+                        setUseCustomCourier(false);
+                        setFormState(prev => ({ ...prev, courierName: val }));
+                      }
+                    }}
+                  >
+                    {courierChoices.map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                    <option value="__custom__">✏️ Custom / Other Courier / Transport (જાતે ટાઈપ કરો)</option>
+                  </select>
+                  {(useCustomCourier || (formState.courierName && !courierChoices.includes(formState.courierName))) && (
+                    <input
+                      type="text"
+                      className="tracker-input"
+                      style={{ width: '100%', marginTop: '8px' }}
+                      value={formState.courierName}
+                      onChange={(e) => setFormState(prev => ({ ...prev, courierName: e.target.value }))}
+                      placeholder="Type custom courier / transport name..."
+                    />
+                  )}
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
