@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { dispatchCustomerNotifications, isValidEmail, normalizePhoneDigits } from '../utils/notificationHelpers';
+import {
+  getCourierDisplayName,
+  getMergedCourierChoices,
+  getCarrierTrackingUrl,
+  callCourierRelay
+} from '../utils/courierHelpers';
 
 const DISPATCH_STAGES = {
   confirmed: {
@@ -65,7 +71,8 @@ export default function LocalOrderManagerModal() {
     showLiveToast,
     setIsOrderTrackerOpen,
     setTrackerTargetOrderId,
-    notificationGatewaysConfig
+    notificationGatewaysConfig,
+    courierGatewaysConfig
   } = useApp();
 
   const [statusFilter, setStatusFilter] = useState('all');
@@ -126,17 +133,41 @@ export default function LocalOrderManagerModal() {
       ? 'packaging'
       : (currentStage === 'packaging' ? 'dispatched' : currentStage);
     const ensuredOtp = ensureOrderOtp(ord);
+    const defaultLinkedCourier = (courierGatewaysConfig?.domestic?.status === 'active' && courierGatewaysConfig?.automation?.autoSelectLinkedCourier !== false)
+      ? getCourierDisplayName(courierGatewaysConfig.domestic.provider, courierGatewaysConfig.domestic.customName)
+      : 'BlueDart Express';
     setEditingOrder({ ...ord, deliveryOtp: ensuredOtp });
     setOtpError('');
     setFormState({
       dispatchStatus: nextStage,
-      courierName: ord.courierName || 'BlueDart Express',
+      courierName: ord.courierName || defaultLinkedCourier,
       trackingNumber: ord.trackingNumber || '',
       stageDate: new Date().toISOString().split('T')[0],
       dispatchNotes: ord.dispatchNotes || '',
       deliveryOtp: ensuredOtp,
       otpVerifyInput: ''
     });
+  };
+
+  const handleAutoBookDomesticCourier = async () => {
+    if (!editingOrder) return;
+    const accountCfg = courierGatewaysConfig?.domestic || {};
+    const res = await callCourierRelay({
+      action: 'create_shipment',
+      segment: 'domestic',
+      accountConfig: accountCfg,
+      order: editingOrder
+    });
+    if (res.success && res.awb) {
+      setFormState(prev => ({
+        ...prev,
+        trackingNumber: res.awb,
+        dispatchStatus: prev.dispatchStatus === 'confirmed' || prev.dispatchStatus === 'packaging' ? 'dispatched' : prev.dispatchStatus
+      }));
+      if (showLiveToast) showLiveToast(`⚡ ${res.message}`, 'success');
+    } else if (showLiveToast) {
+      showLiveToast(`⚠️ ${res.message || 'Could not auto-generate AWB.'}`, 'error');
+    }
   };
 
   const handleSendWhatsAppDispatchAlert = async (ord, customStageData = null, requestedChannels = ['whatsapp']) => {
@@ -190,10 +221,16 @@ export default function LocalOrderManagerModal() {
     }
 
     const todayStr = formState.stageDate || new Date().toISOString().split('T')[0];
+    const cleanCourier = formState.courierName.trim();
+    const cleanTracking = formState.trackingNumber.trim();
+    const computedTrackingUrl = cleanTracking
+      ? getCarrierTrackingUrl(cleanCourier, cleanTracking, courierGatewaysConfig?.domestic?.trackingUrlTemplate)
+      : '';
     const updates = {
       dispatchStatus: stage,
-      courierName: formState.courierName.trim(),
-      trackingNumber: formState.trackingNumber.trim(),
+      courierName: cleanCourier,
+      trackingNumber: cleanTracking,
+      trackingUrl: computedTrackingUrl,
       dispatchNotes: formState.dispatchNotes.trim(),
       deliveryOtp: expectedOtp
     };
@@ -499,13 +536,34 @@ export default function LocalOrderManagerModal() {
                     placeholder="e.g. BlueDart, DTDC, VRL Logistics..."
                   />
                   <datalist id="local-courier-presets">
-                    {COURIER_PRESETS.map(c => <option key={c} value={c} />)}
+                    {getMergedCourierChoices(courierGatewaysConfig).map(c => <option key={c} value={c} />)}
                   </datalist>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                   <div>
-                    <label className="form-label" style={{ display: 'block', marginBottom: '4px' }}>Tracking / LR / AWB No.</label>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px', gap: '6px' }}>
+                      <label className="form-label" style={{ margin: 0 }}>Tracking / LR / AWB No.</label>
+                      {courierGatewaysConfig?.domestic?.status === 'active' && (
+                        <button
+                          type="button"
+                          onClick={handleAutoBookDomesticCourier}
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            border: '1px solid rgba(56, 189, 248, 0.4)',
+                            background: 'rgba(56, 189, 248, 0.15)',
+                            color: '#38bdf8',
+                            fontSize: '0.7rem',
+                            fontWeight: 800,
+                            cursor: 'pointer'
+                          }}
+                          title="Book shipment / Generate AWB using linked Domestic Courier Account"
+                        >
+                          ⚡ Auto-AWB
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="text"
                       className="tracker-input"

@@ -5,6 +5,8 @@
  * Automatically delivers updates across every channel provided by the customer (Mobile, WhatsApp, Email).
  */
 
+import { getCarrierTrackingUrl } from './courierHelpers.js';
+
 export const SMS_LOCAL_PROVIDER_OPTIONS = [
   { id: 'fast2sms', name: 'Fast2SMS India (Recommended — DLT & Quick OTP API)' },
   { id: 'msg91', name: 'MSG91 India (DLT Flow, Transactional SMS & OTP)' },
@@ -186,6 +188,7 @@ export const buildOrderNotificationContent = ({
   const customerName = order?.customerName || order?.buyerName || 'Valued Customer';
   const courier = order?.courierName || (segment === 'b2b' ? 'International Air Express' : 'Local Express Courier');
   const trackingNo = order?.trackingNumber || 'Will be updated shortly';
+  const trackingUrl = order?.trackingUrl || (trackingNo && trackingNo !== 'Will be updated shortly' ? getCarrierTrackingUrl(courier, trackingNo) : '');
   const otp = order?.deliveryOtp || '';
   const totalStr = order?.totalAmount ? `₹${Number(order.totalAmount).toLocaleString('en-IN')}` : '';
 
@@ -206,6 +209,7 @@ export const buildOrderNotificationContent = ({
     `${companyName}: ${stageTitle}.`,
     `Order: ${id}`,
     trackingNo && trackingNo !== 'Will be updated shortly' ? `Courier: ${courier} (${trackingNo})` : '',
+    trackingUrl ? `Track: ${trackingUrl}` : '',
     otp && stage !== 'delivered' ? `Delivery OTP: ${otp}. Share OTP only at parcel handover.` : '',
     stage === 'delivered' ? 'Thank you for trading with us!' : ''
   ].filter(Boolean).join(' ');
@@ -220,6 +224,7 @@ export const buildOrderNotificationContent = ({
     `📦 *Items:* ${itemsSummary}`,
     `🚛 *Courier / Carrier:* ${courier}`,
     `🔎 *Tracking / AWB / LR:* ${trackingNo}`,
+    trackingUrl ? `🔗 *Live Tracking Link:* ${trackingUrl}` : '',
     otp && stage !== 'delivered' ? `---------------------------------------\n🔐 *DELIVERY VERIFICATION OTP:* *${otp}*\n⚠️ કૃપા કરીને ડિલિવરી લેતી વખતે આ 6-ડિજિટ OTP બતાવવો. (Share OTP only upon receiving parcel.)` : '',
     `---------------------------------------`,
     `Thank you for choosing ${companyName}!`
@@ -241,7 +246,7 @@ export const buildOrderNotificationContent = ({
           <tr><td style="padding:6px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Status</b></td><td style="padding:6px;border:1px solid #e2e8f0;"><b>${stageTitle}</b></td></tr>
           <tr><td style="padding:6px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Items</b></td><td style="padding:6px;border:1px solid #e2e8f0;">${itemsSummary}</td></tr>
           <tr><td style="padding:6px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Courier / Carrier</b></td><td style="padding:6px;border:1px solid #e2e8f0;">${courier}</td></tr>
-          <tr><td style="padding:6px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Tracking / AWB / LR</b></td><td style="padding:6px;border:1px solid #e2e8f0;">${trackingNo}</td></tr>
+          <tr><td style="padding:6px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Tracking / AWB / LR</b></td><td style="padding:6px;border:1px solid #e2e8f0;">${trackingNo}${trackingUrl ? ` &nbsp;<a href="${trackingUrl}" style="color:#0f766e;font-weight:bold;">Track Live &rarr;</a>` : ''}</td></tr>
           ${totalStr ? `<tr><td style="padding:6px;border:1px solid #e2e8f0;background:#f8fafc;"><b>Amount</b></td><td style="padding:6px;border:1px solid #e2e8f0;">${totalStr}</td></tr>` : ''}
         </table>
         ${otp && stage !== 'delivered' ? `

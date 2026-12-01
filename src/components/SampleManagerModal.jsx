@@ -2,6 +2,12 @@ import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { generateDigitalRoundStampSvg } from '../utils/address';
 import { dispatchCustomerNotifications } from '../utils/notificationHelpers';
+import {
+  getCourierDisplayName,
+  getMergedCourierChoices,
+  getCarrierTrackingUrl,
+  callCourierRelay
+} from '../utils/courierHelpers';
 
 const STATUS_CONFIG = {
   pending: { label: 'Pending Review', labelGu: 'ચકાસણી બાકી', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)', border: 'rgba(245, 158, 11, 0.4)', icon: '⏳' },
@@ -23,7 +29,8 @@ export default function SampleManagerModal() {
     showLiveToast,
     setSelectedRfqProducts,
     setIsRfqDrawerOpen,
-    notificationGatewaysConfig
+    notificationGatewaysConfig,
+    courierGatewaysConfig
   } = useApp();
 
   const [statusFilter, setStatusFilter] = useState('all');
@@ -67,22 +74,50 @@ export default function SampleManagerModal() {
   };
 
   const handleOpenDispatch = (sample) => {
+    const linkedIntlCourier = (courierGatewaysConfig?.international?.status === 'active' && courierGatewaysConfig?.automation?.autoSelectLinkedCourier !== false)
+      ? getCourierDisplayName(courierGatewaysConfig.international.provider, courierGatewaysConfig.international.customName)
+      : 'DHL Express';
     setEditingSample(sample);
     setDispatchData({
       status: sample.status === 'pending' ? 'approved' : (sample.status || 'dispatched'),
-      courierName: sample.courierName || 'DHL Express',
+      courierName: sample.courierName || linkedIntlCourier,
       trackingNumber: sample.trackingNumber || '',
       dispatchedDate: sample.dispatchedDate || new Date().toISOString().split('T')[0],
       adminNotes: sample.notes || ''
     });
   };
 
+  const handleAutoBookIntlCourier = async () => {
+    if (!editingSample) return;
+    const res = await callCourierRelay({
+      action: 'create_shipment',
+      segment: 'international',
+      accountConfig: courierGatewaysConfig?.international || {},
+      order: editingSample
+    });
+    if (res.success && res.awb) {
+      setDispatchData(prev => ({
+        ...prev,
+        trackingNumber: res.awb,
+        status: prev.status === 'pending' || prev.status === 'approved' ? 'dispatched' : prev.status
+      }));
+      if (showLiveToast) showLiveToast(`⚡ ${res.message}`, 'success');
+    } else if (showLiveToast) {
+      showLiveToast(`⚠️ ${res.message || 'Could not auto-generate AWB.'}`, 'error');
+    }
+  };
+
   const handleSaveDispatch = () => {
     if (!editingSample) return;
+    const cleanTracking = dispatchData.trackingNumber.trim();
+    const trackingUrl = cleanTracking
+      ? getCarrierTrackingUrl(dispatchData.courierName, cleanTracking, courierGatewaysConfig?.international?.trackingUrlTemplate)
+      : '';
     const patch = {
       status: dispatchData.status,
       courierName: dispatchData.courierName,
-      trackingNumber: dispatchData.trackingNumber.trim(),
+      trackingNumber: cleanTracking,
+      trackingUrl,
       dispatchedDate: dispatchData.dispatchedDate,
       notes: dispatchData.adminNotes.trim()
     };
@@ -858,17 +893,41 @@ export default function SampleManagerModal() {
             </label>
             <input
               type="text"
+              list="b2b-courier-presets"
               className="form-control"
               placeholder="e.g. DHL Express Worldwide / FedEx"
               value={dispatchData.courierName}
               onChange={(e) => setDispatchData({ ...dispatchData, courierName: e.target.value })}
             />
+            <datalist id="b2b-courier-presets">
+              {getMergedCourierChoices(courierGatewaysConfig).map(c => <option key={c} value={c} />)}
+            </datalist>
           </div>
 
           <div style={{ marginBottom: '12px' }}>
-            <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '4px' }}>
-              Airway Bill (AWB) Tracking Number:
-            </label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+              <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', margin: 0 }}>
+                Airway Bill (AWB) Tracking Number:
+              </label>
+              {courierGatewaysConfig?.international?.status === 'active' && (
+                <button
+                  type="button"
+                  onClick={handleAutoBookIntlCourier}
+                  style={{
+                    padding: '2px 8px',
+                    borderRadius: '6px',
+                    border: '1px solid rgba(56, 189, 248, 0.4)',
+                    background: 'rgba(56, 189, 248, 0.15)',
+                    color: '#38bdf8',
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    cursor: 'pointer'
+                  }}
+                >
+                  ⚡ Auto-AWB
+                </button>
+              )}
+            </div>
             <input
               type="text"
               className="form-control"

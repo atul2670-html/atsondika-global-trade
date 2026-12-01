@@ -3,6 +3,7 @@ import { initialProductsData, defaultBranchOffices, defaultCertificates, default
 import { toUSEnglishAddress, convertGoogleDriveUrl } from '../utils/address.js';
 import { realtimeEngine, pushGlobalCloudSync, pullGlobalCloudSync, subscribeToGlobalCloudPush, fetchLiveExchangeRates, DEFAULT_CURRENCIES, LIVE_TICKER_ITEMS } from '../utils/realtimeSync.js';
 import { DEFAULT_NOTIFICATION_CONFIG } from '../utils/notificationHelpers.js';
+import { DEFAULT_COURIER_GATEWAYS_CONFIG } from '../utils/courierHelpers.js';
 
 const initialStoreData = {};
 
@@ -370,6 +371,29 @@ export function AppProvider({ children }) {
     try { localStorage.setItem('site_notification_gateways_config_v1', JSON.stringify(newConfig)); } catch(e) {}
     syncToServer({ notificationGatewaysConfig: newConfig });
     showLiveToast('📱 SMS, WhatsApp & Email Gateway Configuration Saved!', 'success');
+  };
+
+  // Domestic & International Courier / Logistics Account Linking State
+  const [courierGatewaysConfig, setCourierGatewaysConfig] = useState(() => {
+    try {
+      const stored = localStorage.getItem('site_courier_gateways_config_v1');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        return {
+          domestic: { ...DEFAULT_COURIER_GATEWAYS_CONFIG.domestic, ...(parsed.domestic || {}) },
+          international: { ...DEFAULT_COURIER_GATEWAYS_CONFIG.international, ...(parsed.international || {}) },
+          automation: { ...DEFAULT_COURIER_GATEWAYS_CONFIG.automation, ...(parsed.automation || {}) }
+        };
+      }
+    } catch(e) {}
+    return DEFAULT_COURIER_GATEWAYS_CONFIG;
+  });
+
+  const saveCourierGatewaysConfig = (newConfig) => {
+    setCourierGatewaysConfig(newConfig);
+    try { localStorage.setItem('site_courier_gateways_config_v1', JSON.stringify(newConfig)); } catch(e) {}
+    syncToServer({ courierGatewaysConfig: newConfig });
+    showLiveToast('🚚 Courier & Logistics Account Configuration Saved!', 'success');
   };
 
   // Cash on Delivery (COD) Enable/Disable State for Local Shopping Cart
@@ -1717,6 +1741,14 @@ export function AppProvider({ children }) {
             triggers: { ...DEFAULT_NOTIFICATION_CONFIG.triggers, ...(prev?.triggers || {}), ...(data.notificationGatewaysConfig.triggers || {}) }
           }));
           try { localStorage.setItem('site_notification_gateways_config_v1', JSON.stringify(data.notificationGatewaysConfig)); } catch(e) {}
+        }
+        if (data.courierGatewaysConfig && typeof data.courierGatewaysConfig === 'object') {
+          setCourierGatewaysConfig(prev => ({
+            domestic: { ...DEFAULT_COURIER_GATEWAYS_CONFIG.domestic, ...(prev?.domestic || {}), ...(data.courierGatewaysConfig.domestic || {}) },
+            international: { ...DEFAULT_COURIER_GATEWAYS_CONFIG.international, ...(prev?.international || {}), ...(data.courierGatewaysConfig.international || {}) },
+            automation: { ...DEFAULT_COURIER_GATEWAYS_CONFIG.automation, ...(prev?.automation || {}), ...(data.courierGatewaysConfig.automation || {}) }
+          }));
+          try { localStorage.setItem('site_courier_gateways_config_v1', JSON.stringify(data.courierGatewaysConfig)); } catch(e) {}
         }
         if (data.isCodEnabled !== undefined) {
           setIsCodEnabled(data.isCodEnabled);
@@ -3524,6 +3556,7 @@ export function AppProvider({ children }) {
       sampleRequestsList,
       customerOrdersList,
       notificationGatewaysConfig,
+      courierGatewaysConfig,
       deletedInquiryIds,
       heroBanner,
       aboutData,
@@ -3574,6 +3607,10 @@ export function AppProvider({ children }) {
     if (importedObj.notificationGatewaysConfig && typeof importedObj.notificationGatewaysConfig === 'object') {
       setNotificationGatewaysConfig(importedObj.notificationGatewaysConfig);
       try { localStorage.setItem('site_notification_gateways_config_v1', JSON.stringify(importedObj.notificationGatewaysConfig)); } catch(e) {}
+    }
+    if (importedObj.courierGatewaysConfig && typeof importedObj.courierGatewaysConfig === 'object') {
+      setCourierGatewaysConfig(importedObj.courierGatewaysConfig);
+      try { localStorage.setItem('site_courier_gateways_config_v1', JSON.stringify(importedObj.courierGatewaysConfig)); } catch(e) {}
     }
     if (Array.isArray(importedObj.certificatesList)) setCertificatesList(importedObj.certificatesList);
     if (Array.isArray(importedObj.branchesList)) setBranchesList(importedObj.branchesList);
@@ -3671,6 +3708,7 @@ export function AppProvider({ children }) {
       exportDatabase, importDatabase,
       paymentGatewaysConfig, savePaymentGatewaysConfig,
       notificationGatewaysConfig, saveNotificationGatewaysConfig,
+      courierGatewaysConfig, saveCourierGatewaysConfig,
       isCodEnabled, toggleCodEnabled, setIsCodEnabled: toggleCodEnabled,
       isEngineeringUnitEnabled, toggleEngineeringUnit, setIsEngineeringUnitEnabled: toggleEngineeringUnit,
       isTradeSecurityEnabled, toggleTradeSecurity, setIsTradeSecurityEnabled: toggleTradeSecurity,

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { getGlobalGatewayName } from '../utils/paymentHelpers';
+import { getCarrierTrackingUrl } from '../utils/courierHelpers';
 
 const DEMO_ORDERS = [
   {
@@ -109,6 +110,7 @@ const formatLocalOrderForTracker = (ord) => {
     otpVerifiedAt: ord.otpVerifiedAt || '',
     courierName: ord.courierName || '',
     trackingNumber: ord.trackingNumber || '',
+    trackingUrl: ord.trackingUrl || (ord.trackingNumber ? getCarrierTrackingUrl(ord.courierName, ord.trackingNumber) : ''),
     paymentStatus: ord.paymentStatus || 'PAID (Successful)',
     timeline: [
       {
@@ -475,6 +477,23 @@ export default function OrderTrackerModal() {
                       {activeOrder.deliveryOtpVerified ? '✓ OTP Verified' : '✓ Receipt Verified'}
                     </span>
                   </div>
+
+                  {activeOrder.trackingUrl && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(56, 189, 248, 0.1)', border: '1px solid rgba(56, 189, 248, 0.35)', padding: '8px 14px', borderRadius: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                      <span style={{ fontSize: '0.78rem', color: '#bae6fd', fontWeight: 700 }}>
+                        🚛 Carrier: <strong>{activeOrder.courierName || 'Courier'}</strong> • AWB/LR: <strong>{activeOrder.trackingNumber}</strong>
+                      </span>
+                      <a
+                        href={activeOrder.trackingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-primary"
+                        style={{ padding: '5px 12px', fontSize: '0.76rem', textDecoration: 'none', background: 'linear-gradient(135deg, #0284c7, #2563eb)' }}
+                      >
+                        🔗 Track Live on Carrier Website
+                      </a>
+                    </div>
+                  )}
 
                   {!activeOrder.deliveryOtpVerified && activeOrder.deliveryOtp && (
                     <div style={{ background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.4)', padding: '10px 14px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>

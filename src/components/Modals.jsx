@@ -11,6 +11,7 @@ import FlagIcon from './FlagIcon';
 import SampleManagerModal from './SampleManagerModal';
 import LocalOrderManagerModal from './LocalOrderManagerModal';
 import NotificationGatewayModal from './NotificationGatewayModal';
+import CourierGatewayModal from './CourierGatewayModal';
 import { defaultCompanyProfiles } from '../data/initialData';
 import {
   LOCAL_GATEWAY_OPTIONS,
@@ -2658,6 +2659,15 @@ export default function Modals() {
                 onClick={() => setActiveModal('admin_notification_gateways')}
               >
                 📱 SMS, WhatsApp &amp; Email Gateway Setup (B2B + B2C)
+              </button>
+
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ padding: '14px 18px', justifyContent: 'flex-start', fontSize: '0.9rem', fontWeight: 800, background: 'linear-gradient(135deg, #4f46e5, #0284c7)', whiteSpace: 'normal', textAlign: 'left', lineHeight: '1.35' }}
+                onClick={() => setActiveModal('admin_courier_gateways')}
+              >
+                🚚 Courier &amp; Logistics Account Setup (Domestic + International)
               </button>
 
               <button
@@ -12683,6 +12693,7 @@ export default function Modals() {
 <SampleManagerModal />
 <LocalOrderManagerModal />
 <NotificationGatewayModal />
+<CourierGatewayModal />
     </>
   );
 }
