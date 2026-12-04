@@ -12,6 +12,8 @@ import SampleManagerModal from './SampleManagerModal';
 import LocalOrderManagerModal from './LocalOrderManagerModal';
 import NotificationGatewayModal from './NotificationGatewayModal';
 import CourierGatewayModal from './CourierGatewayModal';
+import GstGatewayModal from './GstGatewayModal';
+import { lookupGstByHsn } from '../utils/gstHsnHelpers';
 import { defaultCompanyProfiles } from '../data/initialData';
 import {
   LOCAL_GATEWAY_OPTIONS,
@@ -159,11 +161,13 @@ export default function Modals() {
     heroBanner, saveHeroBanner,
     aboutData, saveAboutData, getMainCategoryList,
     marketTickerList, saveMarketTickerList,
+    liveRates, convertCurrency,
     customerList, currentCustomer, registerCustomer, loginCustomer, logoutCustomer, updateCustomerProfile, deleteCustomer, updateCustomerPassword,
     merchantsList, currentMerchant, merchantProductsList, registerMerchant, loginMerchant, logoutMerchant, updateMerchantProfile, updateMerchantStatus, deleteMerchant, updateMerchantPassword, addMerchantProduct, approveMerchantProduct, rejectMerchantProduct, deleteMerchantProduct,
     adminCommissionRate, setAdminCommissionRate, requireProductApproval, setRequireProductApproval,
     forexRiskBuffer, saveForexRiskBuffer,
     paymentGatewaysConfig, savePaymentGatewaysConfig, deletedBuiltInIds, setDeletedBuiltInIds, currentCategory, setCurrentCategory, verifyAdminAccess,
+    gstGatewaysConfig,
     sampleRequestsList,
     activeIncoterm, setActiveIncoterm,
     isCodEnabled, toggleCodEnabled, isEngineeringUnitEnabled, toggleEngineeringUnit,
@@ -313,10 +317,27 @@ export default function Modals() {
 
   // Live Commodity Market Ticker Rates Manager State
   const [tickerItemsInput, setTickerItemsInput] = useState([]);
+  const tickerModalWasOpenRef = React.useRef(false);
 
   useEffect(() => {
     if (activeModal === 'ticker') {
-      setTickerItemsInput(JSON.parse(JSON.stringify(marketTickerList || [])));
+      if (!tickerModalWasOpenRef.current) {
+        setTickerItemsInput(JSON.parse(JSON.stringify(marketTickerList || [])));
+        tickerModalWasOpenRef.current = true;
+      } else {
+        setTickerItemsInput(prev => {
+          const fresh = JSON.parse(JSON.stringify(marketTickerList || []));
+          if (!Array.isArray(prev) || prev.length === 0) return fresh;
+          const prevMap = new Map(prev.map(it => [String(it.productId || it.id), it]));
+          return fresh.map(f => {
+            const old = prevMap.get(String(f.productId || f.id));
+            if (old && old._dirty) return old;
+            return f;
+          });
+        });
+      }
+    } else {
+      tickerModalWasOpenRef.current = false;
     }
   }, [activeModal, marketTickerList]);
 
@@ -1174,6 +1195,40 @@ export default function Modals() {
   const [showHsDropdown, setShowHsDropdown] = useState(false);
   const [localHsnSearchQuery, setLocalHsnSearchQuery] = useState('');
   const [showLocalHsnDropdown, setShowLocalHsnDropdown] = useState(false);
+  const [hsnGstHint, setHsnGstHint] = useState(null);
+  const gstManuallyEditedRef = useRef(false);
+  const hsnLookupTimerRef = useRef(null);
+  const hsnLookupSeqRef = useRef(0);
+
+  const scheduleHsnGstLookup = (rawHsn, delayMs = 220) => {
+    if (hsnLookupTimerRef.current) clearTimeout(hsnLookupTimerRef.current);
+    const clean = String(rawHsn || '').replace(/\D/g, '');
+    if (clean.length < 2) {
+      setHsnGstHint(null);
+      return;
+    }
+    if (gstGatewaysConfig?.autoFillOnHsnChange === false) return;
+
+    const seq = ++hsnLookupSeqRef.current;
+    const runLookup = async () => {
+      const res = await lookupGstByHsn(clean, gstGatewaysConfig);
+      if (seq !== hsnLookupSeqRef.current) return;
+      if (res && res.found) {
+        if (!gstManuallyEditedRef.current) {
+          setLocalGstRate(String(res.gstRate));
+        }
+        setHsnGstHint({ status: 'matched', ...res });
+      } else {
+        setHsnGstHint({ status: 'not_found', cleanHsn: clean });
+      }
+    };
+
+    if (delayMs <= 0) {
+      runLookup();
+    } else {
+      hsnLookupTimerRef.current = setTimeout(runLookup, delayMs);
+    }
+  };
 
 
 
@@ -1451,6 +1506,9 @@ export default function Modals() {
   // Sync state when editing product
   useEffect(() => {
     if (activeModal === 'product' || activeModal === 'product_main' || activeModal === 'product_sub') {
+      gstManuallyEditedRef.current = false;
+      setHsnGstHint(null);
+      if (hsnLookupTimerRef.current) clearTimeout(hsnLookupTimerRef.current);
       const mainCatOptions = getMainProductCategoryOptions();
       const defaultParent = (currentCategory && currentCategory !== 'all' && mainCatOptions.some(o => o.category === currentCategory || o.id === currentCategory))
         ? currentCategory
@@ -1479,12 +1537,12 @@ export default function Modals() {
           setLocalPrice(loadedPrice);
           setPriceUSD(target.priceUSD !== undefined && target.priceUSD !== null ? String(target.priceUSD) : '');
           setExportIncoterm(target.exportIncoterm || 'FOB');
-          const loadedCurrency = target.exportCurrency || target.currencyUSD || 'INR';
+          const loadedCurrency = target.exportCurrency || target.currencyUSD || 'USD';
           setExportCurrency(loadedCurrency);
           setQuoteCurrency(loadedCurrency);
           setPackingCharge(target.packingCharge !== undefined ? target.packingCharge : '0');
           setCourierCharge(target.courierCharge !== undefined ? target.courierCharge : '0');
-          setLocalGstRate(target.localGstRate || '18');
+          setLocalGstRate(target.localGstRate !== undefined && target.localGstRate !== null ? String(target.localGstRate) : '18');
           setLocalStock(target.localStock || '100');
 
           const mNum = parseFloat(loadedMrp);
@@ -1529,6 +1587,8 @@ export default function Modals() {
       setCatCodeInput('');
       setMainDescInput('Premium Export Quality Category');
       setHsCode('520811');
+      setLocalHsn('52081110');
+      scheduleHsnGstLookup('52081110', 0);
       setMoq('1 Container (20ft FCL)');
       setMoqUnitQty('');
       setMoqUnitType('Pcs (નંગ)');
@@ -1542,6 +1602,8 @@ export default function Modals() {
       setLocalPrice('999');
       setPriceUSD('');
       setExportIncoterm('FOB');
+      setExportCurrency('USD');
+      setQuoteCurrency('USD');
       setPackingCharge('0');
       setCourierCharge('0');
       setLocalGstRate('18');
@@ -2668,6 +2730,15 @@ export default function Modals() {
                 onClick={() => setActiveModal('admin_courier_gateways')}
               >
                 🚚 Courier &amp; Logistics Account Setup (Domestic + International)
+              </button>
+
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ padding: '14px 18px', justifyContent: 'flex-start', fontSize: '0.9rem', fontWeight: 800, background: 'linear-gradient(135deg, #059669, #0d9488)', whiteSpace: 'normal', textAlign: 'left', lineHeight: '1.35' }}
+                onClick={() => setActiveModal('admin_gst_gateways')}
+              >
+                🧾 GST / CBIC HSN Master &amp; GSP API Setup ({gstGatewaysConfig?.provider === 'cbic_local' ? 'CBIC Free Active' : (gstGatewaysConfig?.provider || 'CBIC').toUpperCase()})
               </button>
 
               <button
@@ -6371,16 +6442,53 @@ export default function Modals() {
                 style={{ padding: '6px 14px', fontSize: '0.8rem', color: '#2dd4bf', borderColor: 'rgba(45, 212, 191, 0.4)', background: 'rgba(45, 212, 191, 0.12)' }}
                 onClick={() => {
                   if (setEditingProductId) setEditingProductId(null);
-                  setActiveModal('edit_product');
+                  setActiveModal('product_sub');
                 }}
               >
                 ➕ + Add New Sub-Product (નવી સબ પ્રોડક્ટ ઉમેરો)
               </button>
             </div>
 
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-sub)', marginBottom: '16px' }}>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-sub)', marginBottom: '10px' }}>
               અહીંથી તમે લાઈવ સ્ક્રોલ થતા દરેક સબ પ્રોડક્ટના HSN કોડ, B2B રેટ (ગ્લોબલ Ex-Factory/FOB) અને B2C રેટ (લોકલ રિટેલ ભાવ) સરળતાથી મેનેજ કરી શકો છો.
             </p>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '8px',
+              background: 'rgba(16, 185, 129, 0.1)',
+              border: '1px solid rgba(16, 185, 129, 0.3)',
+              borderRadius: '10px',
+              padding: '8px 12px',
+              marginBottom: '14px',
+              fontSize: '0.76rem'
+            }}>
+              <span style={{ color: '#4ade80', fontWeight: 700 }}>
+                ⚡ Live B2C (INR): Live FX Rate + Admin Comm ({adminCommissionRate ?? 2.5}%) + Forex Buffer (+{forexRiskBuffer ?? 2.5}%) + Local GST (%)
+              </span>
+              {tickerItemsInput.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '4px 10px', fontSize: '0.74rem', fontWeight: 800, color: '#38bdf8', borderColor: 'rgba(56, 189, 248, 0.4)' }}
+                  onClick={() => {
+                    const synced = tickerItemsInput.map(({ _dirty, ...it }) => ({
+                      ...it,
+                      price: it.autoB2bRate || it.price,
+                      change: it.autoB2cRate || it.change,
+                      manualOverride: false
+                    }));
+                    setTickerItemsInput(synced);
+                    saveMarketTickerList(synced);
+                    if (showLiveToast) showLiveToast('🔄 Synced all B2C INR rates with Live FX + Commission + Forex Buffer + Local GST!', 'success');
+                  }}
+                >
+                  🔄 Sync Live FX + Comm + Buffer + GST
+                </button>
+              )}
+            </div>
 
             {tickerItemsInput.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '36px 20px', background: 'rgba(255,255,255,0.02)', borderRadius: '12px', border: '1px dashed var(--border-glass)', marginBottom: '16px' }}>
@@ -6399,7 +6507,7 @@ export default function Modals() {
                   style={{ padding: '10px 22px', fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                   onClick={() => {
                     if (setEditingProductId) setEditingProductId(null);
-                    setActiveModal('edit_product');
+                    setActiveModal('product_sub');
                   }}
                 >
                   ➕ + Add Sub-Product for {activeCompany?.name || 'Company'} (પહેલી સબ પ્રોડક્ટ ઉમેરો)
@@ -6408,7 +6516,8 @@ export default function Modals() {
             ) : (
               <form onSubmit={(e) => {
                 e.preventDefault();
-                saveMarketTickerList(tickerItemsInput);
+                const cleanedTicker = tickerItemsInput.map(({ _dirty, ...rest }) => rest);
+                saveMarketTickerList(cleanedTicker);
                 if (showLiveToast) showLiveToast("✅ Sub-Product Rates Updated & Synced Successfully!", "success");
                 else alert("✅ Sub-Product Rates Updated & Synced Successfully!");
                 setActiveModal(null);
@@ -6456,7 +6565,7 @@ export default function Modals() {
                         value={item.icon || '📦'}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setTickerItemsInput(prev => prev.map((it, i) => i === index ? { ...it, icon: val } : it));
+                          setTickerItemsInput(prev => prev.map((it, i) => i === index ? { ...it, icon: val, _dirty: true } : it));
                         }}
                         title="Item Emoji / Icon"
                       />
@@ -6470,7 +6579,7 @@ export default function Modals() {
                         value={item.symbol || ''}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setTickerItemsInput(prev => prev.map((it, i) => i === index ? { ...it, symbol: val } : it));
+                          setTickerItemsInput(prev => prev.map((it, i) => i === index ? { ...it, symbol: val, _dirty: true } : it));
                         }}
                         required
                         title="૧. સબ પ્રોડક્ટનું નામ (Sub-Product Name)"
@@ -6485,7 +6594,7 @@ export default function Modals() {
                         value={item.hsCode || item.hsn || ''}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setTickerItemsInput(prev => prev.map((it, i) => i === index ? { ...it, hsCode: val, hsn: val } : it));
+                          setTickerItemsInput(prev => prev.map((it, i) => i === index ? { ...it, hsCode: val, hsn: val, _dirty: true } : it));
                         }}
                         title="૨. HSN (HS Code)"
                       />
@@ -6499,7 +6608,7 @@ export default function Modals() {
                         value={item.price || ''}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setTickerItemsInput(prev => prev.map((it, i) => i === index ? { ...it, price: val } : it));
+                          setTickerItemsInput(prev => prev.map((it, i) => i === index ? { ...it, price: val, manualOverride: true, _dirty: true } : it));
                         }}
                         required
                         title="૩. B2B Unit/Rate (ગ્લોબલ B2B રેટ)"
@@ -6514,9 +6623,9 @@ export default function Modals() {
                         value={item.change || ''}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setTickerItemsInput(prev => prev.map((it, i) => i === index ? { ...it, change: val } : it));
+                          setTickerItemsInput(prev => prev.map((it, i) => i === index ? { ...it, change: val, manualOverride: true, _dirty: true } : it));
                         }}
-                        title="૪. B2C Unit/Rate (લોકલ B2C રેટ)"
+                        title={`૪. B2C Unit/Rate (INR): ${item.localCurrency || 'INR'} ${item.localPriceRaw || ''} + Comm ${item.commPct ?? 2.5}% + Buffer ${item.bufferPct ?? 2.5}% + GST ${item.localGstPct ?? 0}%`}
                       />
 
                       {/* Delete Item Button */}
@@ -7117,7 +7226,9 @@ export default function Modals() {
 
                   const parsedUsd = (priceUSD !== '' && !isNaN(parseFloat(priceUSD))) 
                     ? parseFloat(priceUSD) 
-                    : ((localPrice !== '' && !isNaN(parseFloat(localPrice))) ? parseFloat((parseFloat(localPrice) / 86.45).toFixed(2)) : null);
+                    : ((localPrice !== '' && !isNaN(parseFloat(localPrice)))
+                        ? parseFloat((convertCurrency ? convertCurrency(parseFloat(localPrice), localCurrency || 'INR', exportCurrency || 'USD') : (parseFloat(localPrice) / (liveRates?.INR || 86.45))).toFixed(2))
+                        : null);
 
                   const targetCompId = activeCompany?.id || activeCompanyId || 'comp_1';
                   saveProduct({
@@ -7140,12 +7251,12 @@ export default function Modals() {
                     packaging, moq,
                     priceUSD: parsedUsd,
                     exportIncoterm: exportIncoterm || 'FOB',
-                    exportCurrency: exportCurrency || 'INR',
+                    exportCurrency: exportCurrency || 'USD',
                     localPrice: (localPrice !== '' && !isNaN(parseFloat(localPrice))) ? parseFloat(localPrice) : 999,
                     mrpInr: (localMrp !== '' && !isNaN(parseFloat(localMrp))) ? parseFloat(localMrp) : 1499,
                     packingCharge: (packingCharge !== '' && !isNaN(parseFloat(packingCharge))) ? parseFloat(packingCharge) : 0,
                     courierCharge: (courierCharge !== '' && !isNaN(parseFloat(courierCharge))) ? parseFloat(courierCharge) : 0,
-                    localGstRate: parseFloat(localGstRate) || 18,
+                    localGstRate: (localGstRate !== '' && !isNaN(parseFloat(localGstRate))) ? parseFloat(localGstRate) : 18,
                     localStock: parseInt(localStock) || 100,
                     couponBadge: couponBadge || '10% OFF Special Offer',
                     unit: localUnit || 'kg',
@@ -7693,9 +7804,9 @@ export default function Modals() {
                           <div style={{ minWidth: '160px', flexShrink: 0 }}>
                             <SearchableCurrencySelect
                               label="💱 Export Currency *"
-                              value={exportCurrency || 'INR'}
+                              value={exportCurrency || 'USD'}
                               onChange={(selected) => {
-                                const code = typeof selected === 'object' && selected ? (selected.code || 'INR') : (selected || 'INR');
+                                const code = typeof selected === 'object' && selected ? (selected.code || 'USD') : (selected || 'USD');
                                 setExportCurrency(code);
                                 setQuoteCurrency(code);
                               }}
@@ -7935,10 +8046,12 @@ export default function Modals() {
                                   <div
                                     key={idx}
                                     onClick={() => {
-                                      if (item.localHsn) setLocalHsn(item.localHsn);
-                                      else setLocalHsn(`${item.code}10`);
+                                      const chosenHsn = item.localHsn || `${item.code}10`;
+                                      setLocalHsn(chosenHsn);
                                       setLocalHsnSearchQuery(`HSN ${item.localHsn || item.code} - ${item.name}`);
                                       setShowLocalHsnDropdown(false);
+                                      gstManuallyEditedRef.current = false;
+                                      scheduleHsnGstLookup(chosenHsn, 0);
                                     }}
                                     style={{
                                       padding: '8px 10px',
@@ -7982,7 +8095,12 @@ export default function Modals() {
                               className="form-control"
                               placeholder="e.g. 09093110"
                               value={localHsn}
-                              onChange={(e) => setLocalHsn(e.target.value)}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setLocalHsn(val);
+                                gstManuallyEditedRef.current = false;
+                                scheduleHsnGstLookup(val);
+                              }}
                               style={{ fontWeight: 800, color: '#facc15', background: '#0f172a', border: '1px solid rgba(250, 204, 21, 0.5)' }}
                             />
                           </div>
@@ -8113,21 +8231,66 @@ export default function Modals() {
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
                           {/* Local GST Rate % */}
                           <div className="form-group" style={{ marginBottom: 0 }}>
-                            <label style={{ fontSize: '0.78rem', color: '#e2e8f0', fontWeight: 800, display: 'block', marginBottom: '4px' }}>
-                              Local GST Rate (%)
-                            </label>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px', gap: '4px' }}>
+                              <label style={{ fontSize: '0.78rem', color: '#e2e8f0', fontWeight: 800, margin: 0 }}>
+                                Local GST Rate (%)
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  gstManuallyEditedRef.current = false;
+                                  scheduleHsnGstLookup(localHsn, 0);
+                                }}
+                                style={{
+                                  fontSize: '0.68rem',
+                                  padding: '1px 6px',
+                                  borderRadius: '6px',
+                                  border: '1px solid rgba(16, 185, 129, 0.45)',
+                                  background: 'rgba(16, 185, 129, 0.14)',
+                                  color: '#4ade80',
+                                  fontWeight: 800,
+                                  cursor: 'pointer'
+                                }}
+                                title="Auto-fill GST Rate from CBIC Central HSN Master / GSP API"
+                              >
+                                ⚡ Auto HSN GST
+                              </button>
+                            </div>
                             <select
                               className="form-control"
                               value={localGstRate}
-                              onChange={(e) => setLocalGstRate(e.target.value)}
+                              onChange={(e) => {
+                                gstManuallyEditedRef.current = true;
+                                setLocalGstRate(e.target.value);
+                              }}
                               style={{ fontWeight: 800 }}
                             >
                               <option value="0">0% (Exempt)</option>
+                              <option value="3">3% GST (Gold / Precious)</option>
                               <option value="5">5% GST</option>
                               <option value="12">12% GST</option>
                               <option value="18">18% GST</option>
                               <option value="28">28% GST</option>
                             </select>
+                            {hsnGstHint?.status === 'matched' && (
+                              <div style={{ fontSize: '0.68rem', marginTop: '4px', lineHeight: 1.35, color: '#4ade80', fontWeight: 700 }}>
+                                ✅ {hsnGstHint.source} ({hsnGstHint.matchedLevel}: {hsnGstHint.matchedCode}) → {hsnGstHint.gstRate}%
+                                {hsnGstHint.desc ? ` • ${hsnGstHint.desc}` : ''}
+                                {hsnGstHint.note && (
+                                  <span style={{ display: 'block', color: '#facc15', fontWeight: 700 }}>
+                                    ⚠️ {hsnGstHint.note}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {hsnGstHint?.status === 'not_found' && (
+                              <div style={{ fontSize: '0.68rem', marginTop: '4px', color: '#94a3b8' }}>
+                                ℹ️ HSN {hsnGstHint.cleanHsn} not in local schedule — select manually or{' '}
+                                <a href="https://services.gst.gov.in/services/searchtarn" target="_blank" rel="noopener noreferrer" style={{ color: '#38bdf8' }}>
+                                  verify on GST Portal
+                                </a>
+                              </div>
+                            )}
                           </div>
 
                           {/* Available Local Stock Quantity */}
@@ -12692,6 +12855,7 @@ export default function Modals() {
 <LocalOrderManagerModal />
 <NotificationGatewayModal />
 <CourierGatewayModal />
+<GstGatewayModal />
     </>
   );
 }

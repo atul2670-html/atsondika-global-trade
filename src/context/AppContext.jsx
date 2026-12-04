@@ -4,6 +4,7 @@ import { toUSEnglishAddress, convertGoogleDriveUrl } from '../utils/address.js';
 import { realtimeEngine, pushGlobalCloudSync, pullGlobalCloudSync, subscribeToGlobalCloudPush, fetchLiveExchangeRates, DEFAULT_CURRENCIES, LIVE_TICKER_ITEMS } from '../utils/realtimeSync.js';
 import { DEFAULT_NOTIFICATION_CONFIG } from '../utils/notificationHelpers.js';
 import { DEFAULT_COURIER_GATEWAYS_CONFIG } from '../utils/courierHelpers.js';
+import { DEFAULT_GST_GATEWAYS_CONFIG } from '../utils/gstHsnHelpers.js';
 
 const initialStoreData = {};
 
@@ -394,6 +395,29 @@ export function AppProvider({ children }) {
     try { localStorage.setItem('site_courier_gateways_config_v1', JSON.stringify(newConfig)); } catch(e) {}
     syncToServer({ courierGatewaysConfig: newConfig });
     showLiveToast('🚚 Courier & Logistics Account Configuration Saved!', 'success');
+  };
+
+  // GST / CBIC HSN Rate Master & Paid GSP API Setup State
+  const [gstGatewaysConfig, setGstGatewaysConfig] = useState(() => {
+    try {
+      const stored = localStorage.getItem('site_gst_gateways_config_v1');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        return {
+          ...DEFAULT_GST_GATEWAYS_CONFIG,
+          ...parsed,
+          customOverrides: { ...(DEFAULT_GST_GATEWAYS_CONFIG.customOverrides || {}), ...(parsed.customOverrides || {}) }
+        };
+      }
+    } catch(e) {}
+    return DEFAULT_GST_GATEWAYS_CONFIG;
+  });
+
+  const saveGstGatewaysConfig = (newConfig) => {
+    setGstGatewaysConfig(newConfig);
+    try { localStorage.setItem('site_gst_gateways_config_v1', JSON.stringify(newConfig)); } catch(e) {}
+    syncToServer({ gstGatewaysConfig: newConfig });
+    showLiveToast('🧾 GST / CBIC HSN & GSP API Configuration Saved!', 'success');
   };
 
   // Cash on Delivery (COD) Enable/Disable State for Local Shopping Cart
@@ -1750,6 +1774,15 @@ export function AppProvider({ children }) {
           }));
           try { localStorage.setItem('site_courier_gateways_config_v1', JSON.stringify(data.courierGatewaysConfig)); } catch(e) {}
         }
+        if (data.gstGatewaysConfig && typeof data.gstGatewaysConfig === 'object') {
+          setGstGatewaysConfig(prev => ({
+            ...DEFAULT_GST_GATEWAYS_CONFIG,
+            ...(prev || {}),
+            ...data.gstGatewaysConfig,
+            customOverrides: { ...(prev?.customOverrides || {}), ...(data.gstGatewaysConfig.customOverrides || {}) }
+          }));
+          try { localStorage.setItem('site_gst_gateways_config_v1', JSON.stringify(data.gstGatewaysConfig)); } catch(e) {}
+        }
         if (data.isCodEnabled !== undefined) {
           setIsCodEnabled(data.isCodEnabled);
           try { localStorage.setItem('site_cod_enabled_v1', data.isCodEnabled ? 'true' : 'false'); } catch(e) {}
@@ -2056,6 +2089,89 @@ export function AppProvider({ children }) {
     return sanitizeCustomProductsList(withPhotos);
   };
 
+  const computeSubProductTickerRates = (p) => {
+    const currSymMap = {
+      INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'د.إ ', CAD: 'C$', AUD: 'A$',
+      JPY: '¥', CHF: 'CHF ', SGD: 'S$', NZD: 'NZ$', HKD: 'HK$', SAR: 'SR ',
+      QAR: 'QR ', KWD: 'KD ', OMR: 'OMR ', BHD: 'BD ', CNY: '¥', RUB: '₽', BRL: 'R$',
+      MXN: 'Mex$', ZAR: 'R ', SEK: 'kr ', NOK: 'kr ', DKK: 'kr ', PLN: 'zł ',
+      TRY: '₺', THB: '฿', IDR: 'Rp ', MYR: 'RM ', PHP: '₱', EGP: 'E£ '
+    };
+
+    const b2bCurr = (p.exportCurrency || p.currencyUSD || 'USD').toUpperCase();
+    const b2bSymbol = currSymMap[b2bCurr] || `${b2bCurr} `;
+    const b2bRaw = (p.priceUSD !== undefined && p.priceUSD !== null && p.priceUSD !== '')
+      ? p.priceUSD
+      : ((p.priceUsd !== undefined && p.priceUsd !== null && p.priceUsd !== '') ? p.priceUsd : (p.priceUSDText || ''));
+    const b2bNum = parseFloat(String(b2bRaw).replace(/[^0-9.]/g, ''));
+    const b2bIncoterm = p.exportIncoterm || p.incoterm || 'FOB';
+    const b2bUnit = p.unit || p.moqUnitType || 'Pcs';
+
+    const formatB2bNumber = (num, curr) => {
+      if (curr === 'INR') return Math.round(num).toLocaleString('en-IN');
+      return Number.isInteger(num)
+        ? num.toLocaleString('en-US')
+        : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    };
+
+    const b2bRateFormatted = (!isNaN(b2bNum) && b2bNum > 0)
+      ? `${b2bSymbol}${formatB2bNumber(b2bNum, b2bCurr)}/${b2bUnit} (${b2bIncoterm})`
+      : (p.priceUSDText || '$14.00/Pcs (FOB)');
+
+    const localCurr = (p.currency || 'INR').toUpperCase();
+    const localRaw = (p.localPrice !== undefined && p.localPrice !== null && p.localPrice !== '')
+      ? p.localPrice
+      : (p.price !== undefined && p.price !== null && p.price !== '' ? p.price : (p.priceInr || p.mrpInr || p.mrp || ''));
+    const localNum = parseFloat(String(localRaw).replace(/[^0-9.]/g, ''));
+
+    const commPct = (adminCommissionRate !== undefined && adminCommissionRate !== null && adminCommissionRate !== '' && !isNaN(parseFloat(adminCommissionRate)))
+      ? parseFloat(adminCommissionRate)
+      : 2.5;
+    const bufferPct = (forexRiskBuffer !== undefined && forexRiskBuffer !== null && forexRiskBuffer !== '' && !isNaN(parseFloat(forexRiskBuffer)))
+      ? parseFloat(forexRiskBuffer)
+      : 2.5;
+    const gstPct = (p.localGstRate !== undefined && p.localGstRate !== null && p.localGstRate !== '' && !isNaN(parseFloat(p.localGstRate)))
+      ? parseFloat(p.localGstRate)
+      : 0;
+
+    let b2cInrNumeric = 0;
+    if (!isNaN(localNum) && localNum > 0 && localCurr !== 'INR') {
+      // Local B2C price entered in foreign currency -> Live FX to INR + Admin Commission + Forex Risk Buffer + Local GST (%)
+      const baseInr = convertCurrency(localNum, localCurr, 'INR');
+      const withCommAndBuffer = baseInr * (1 + (commPct + bufferPct) / 100);
+      b2cInrNumeric = Math.round(withCommAndBuffer * (1 + gstPct / 100));
+    } else if (!isNaN(b2bNum) && b2bNum > 0 && b2bCurr !== 'INR' && (isNaN(localNum) || localNum <= 0 || localNum === b2bNum || (localNum === 999 && b2bNum > 100))) {
+      // Fallback when local INR price was left empty/default 999 or duplicated 1:1 from foreign B2B rate
+      const baseInr = convertCurrency(b2bNum, b2bCurr, 'INR');
+      const withCommAndBuffer = baseInr * (1 + (commPct + bufferPct) / 100);
+      b2cInrNumeric = Math.round(withCommAndBuffer * (1 + gstPct / 100));
+    } else if (!isNaN(localNum) && localNum > 0) {
+      // Local B2C price entered directly in INR -> + Admin Commission + Local GST (%)
+      const withComm = localNum * (1 + commPct / 100);
+      b2cInrNumeric = Math.round(withComm * (1 + gstPct / 100));
+    } else if (!isNaN(b2bNum) && b2bNum > 0) {
+      const withComm = b2bNum * (1 + commPct / 100);
+      b2cInrNumeric = Math.round(withComm * (1 + gstPct / 100));
+    }
+
+    const b2cRateFormatted = b2cInrNumeric > 0
+      ? `₹${b2cInrNumeric.toLocaleString('en-IN')}/${b2bUnit}`
+      : '₹1,250/Pcs';
+
+    return {
+      b2bRateFormatted,
+      b2cRateFormatted,
+      b2bCurr,
+      b2bNum: isNaN(b2bNum) ? 0 : b2bNum,
+      localCurr,
+      localNum: isNaN(localNum) ? 0 : localNum,
+      gstPct,
+      commPct,
+      bufferPct,
+      b2cInrNumeric
+    };
+  };
+
   // marketTickerList strictly contains ONLY active sub-products for the active company
   const marketTickerList = useMemo(() => {
     const allProds = getAllProducts();
@@ -2078,16 +2194,12 @@ export function AppProvider({ children }) {
       const savedItem = overridesMap.get(pIdStr) || overridesMap.get(`t_prod_${pIdStr}`) || overridesMap.get(pName);
 
       const hsn = p.hsCode || p.hsn || p.localHsn || '';
+      const computed = computeSubProductTickerRates(p);
 
-      const b2bCurr = p.exportCurrency || p.currency || 'USD';
-      const b2bSymbol = b2bCurr === 'INR' ? '₹' : (b2bCurr === 'USD' ? '$' : `${b2bCurr} `);
-      const b2bVal = p.priceUSD !== undefined && p.priceUSD !== null && p.priceUSD !== '' ? p.priceUSD : (p.priceUSDText || '');
-      const b2bIncoterm = p.incoterm || 'FOB';
-      const b2bUnit = p.unit || p.moqUnitType || 'Pcs';
-      const b2bRateFormatted = b2bVal ? `${b2bSymbol}${b2bVal}/${b2bUnit} (${b2bIncoterm})` : (p.priceUSDText || '');
-
-      const b2cVal = p.price !== undefined && p.price !== null && p.price !== '' ? p.price : (p.mrp || p.localPrice || '');
-      const b2cRateFormatted = b2cVal ? `₹${b2cVal}/${b2bUnit}` : (p.mrp ? `₹${p.mrp}/${b2bUnit}` : '');
+      // Ignore stale auto-saved 1:1 foreign-currency duplicates (e.g. $150000 & ₹150000) unless manually overridden
+      const savedChangeNum = savedItem?.change ? parseFloat(String(savedItem.change).replace(/[^0-9.]/g, '')) : NaN;
+      const isStaleOneToOneBug = computed.b2bCurr !== 'INR' && computed.b2bNum > 0 && !isNaN(savedChangeNum) && savedChangeNum === computed.b2bNum;
+      const useManualOverride = Boolean(savedItem?.manualOverride) && !isStaleOneToOneBug;
 
       return {
         id: `t_prod_${p.id}`,
@@ -2096,12 +2208,20 @@ export function AppProvider({ children }) {
         symbol: savedItem?.symbol || pName,
         hsCode: savedItem?.hsCode || savedItem?.hsn || hsn,
         hsn: savedItem?.hsCode || savedItem?.hsn || hsn,
-        price: savedItem?.price || b2bRateFormatted || '$14.00/Pcs (FOB)',
-        change: savedItem?.change || b2cRateFormatted || '₹1,250/Pcs',
+        price: (useManualOverride && savedItem?.price) ? savedItem.price : computed.b2bRateFormatted,
+        change: (useManualOverride && savedItem?.change) ? savedItem.change : computed.b2cRateFormatted,
+        autoB2bRate: computed.b2bRateFormatted,
+        autoB2cRate: computed.b2cRateFormatted,
+        localCurrency: computed.localCurr,
+        localPriceRaw: computed.localNum,
+        localGstPct: computed.gstPct,
+        commPct: computed.commPct,
+        bufferPct: computed.bufferPct,
+        manualOverride: useManualOverride,
         isPositive: true
       };
     });
-  }, [customProductsList, deletedBuiltInIds, photoOverrides, activeCompanyId, savedMarketTickerList, currentLang]);
+  }, [customProductsList, deletedBuiltInIds, photoOverrides, activeCompanyId, savedMarketTickerList, currentLang, liveRates, forexRiskBuffer, adminCommissionRate]);
 
   const saveProduct = (productData) => {
     const targetId = productData.id || editingProductId;
@@ -2222,47 +2342,34 @@ export function AppProvider({ children }) {
         showLiveToast(`📦 Product "${dataToSave.names?.en || dataToSave.names?.gu || 'Product'}" submitted! Sent for Admin Approval ⏳`, 'info');
       }
     }
-    // Auto-sync Sub-Product Rate (4 Columns: Name, HSN, B2B Rate, B2C Rate) to marketTickerList
-    try {
-      const pName = dataToSave.names?.[currentLang] || dataToSave.names?.gu || dataToSave.names?.en || dataToSave.name || dataToSave.code || 'Product';
-      const hsn = dataToSave.hsCode || dataToSave.hsn || '';
+    // Auto-sync Sub-Product Rate (4 Columns: Name, HSN, B2B Rate, B2C Rate) to savedMarketTickerList
+    if (dataToSave.isSub !== false) {
+      try {
+        const pName = dataToSave.names?.[currentLang] || dataToSave.names?.gu || dataToSave.names?.en || dataToSave.name || dataToSave.code || 'Product';
+        const hsn = dataToSave.hsCode || dataToSave.hsn || dataToSave.localHsn || '';
+        const computed = computeSubProductTickerRates(dataToSave);
 
-      const b2bCurr = dataToSave.exportCurrency || dataToSave.currency || 'USD';
-      const b2bSymbol = b2bCurr === 'INR' ? '₹' : (b2bCurr === 'USD' ? '$' : `${b2bCurr} `);
-      const b2bVal = dataToSave.priceUSD !== undefined && dataToSave.priceUSD !== null && dataToSave.priceUSD !== '' ? dataToSave.priceUSD : (dataToSave.priceUSDText || '');
-      const b2bIncoterm = dataToSave.incoterm || 'FOB';
-      const b2bUnit = dataToSave.unit || dataToSave.moqUnitType || 'Pcs';
-      const b2bRateFormatted = b2bVal ? `${b2bSymbol}${b2bVal}/${b2bUnit} (${b2bIncoterm})` : (dataToSave.priceUSDText || '');
+        const tickerItemToSave = {
+          id: `t_prod_${dataToSave.id}`,
+          productId: dataToSave.id,
+          icon: dataToSave.icon || '📦',
+          symbol: pName,
+          hsCode: hsn,
+          hsn: hsn,
+          price: computed.b2bRateFormatted,
+          change: computed.b2cRateFormatted,
+          manualOverride: false,
+          isPositive: true
+        };
 
-      const b2cVal = dataToSave.price !== undefined && dataToSave.price !== null && dataToSave.price !== '' ? dataToSave.price : (dataToSave.mrp || '');
-      const b2cRateFormatted = b2cVal ? `₹${b2cVal}/${b2bUnit}` : (dataToSave.mrp ? `₹${dataToSave.mrp}/${b2bUnit}` : '');
-
-      const tickerItemToSave = {
-        id: `t_prod_${dataToSave.id}`,
-        productId: dataToSave.id,
-        icon: dataToSave.icon || '📦',
-        symbol: pName,
-        hsCode: hsn,
-        hsn: hsn,
-        price: b2bRateFormatted || '$14.00/Pcs (FOB)',
-        change: b2cRateFormatted || '₹1,250/Pcs',
-        isPositive: true
-      };
-
-      setMarketTickerList(prev => {
-        const prevList = Array.isArray(prev) ? prev : [];
-        const existsIdx = prevList.findIndex(item => item.productId === dataToSave.id || item.id === `t_prod_${dataToSave.id}` || item.symbol === pName);
-        let updatedTicker;
-        if (existsIdx >= 0) {
-          updatedTicker = prevList.map((item, i) => i === existsIdx ? { ...item, ...tickerItemToSave } : item);
-        } else {
-          updatedTicker = [...prevList, tickerItemToSave];
-        }
-        try { localStorage.setItem('site_market_ticker_v1', JSON.stringify(updatedTicker)); } catch(e){}
-        syncToServer({ marketTickerList: updatedTicker });
-        return updatedTicker;
-      });
-    } catch(e) {}
+        const prevList = Array.isArray(savedMarketTickerList) ? savedMarketTickerList : [];
+        const existsIdx = prevList.findIndex(item => item && (item.productId === dataToSave.id || item.id === `t_prod_${dataToSave.id}`));
+        const updatedTicker = existsIdx >= 0
+          ? prevList.map((item, i) => i === existsIdx ? { ...item, ...tickerItemToSave } : item)
+          : [...prevList, tickerItemToSave];
+        saveMarketTickerList(updatedTicker);
+      } catch(e) {}
+    }
 
     // Switch current view category to the newly created category so user sees it instantly!
     setCurrentCategory(dataToSave.category);
@@ -3557,6 +3664,7 @@ export function AppProvider({ children }) {
       customerOrdersList,
       notificationGatewaysConfig,
       courierGatewaysConfig,
+      gstGatewaysConfig,
       deletedInquiryIds,
       heroBanner,
       aboutData,
@@ -3611,6 +3719,10 @@ export function AppProvider({ children }) {
     if (importedObj.courierGatewaysConfig && typeof importedObj.courierGatewaysConfig === 'object') {
       setCourierGatewaysConfig(importedObj.courierGatewaysConfig);
       try { localStorage.setItem('site_courier_gateways_config_v1', JSON.stringify(importedObj.courierGatewaysConfig)); } catch(e) {}
+    }
+    if (importedObj.gstGatewaysConfig && typeof importedObj.gstGatewaysConfig === 'object') {
+      setGstGatewaysConfig(importedObj.gstGatewaysConfig);
+      try { localStorage.setItem('site_gst_gateways_config_v1', JSON.stringify(importedObj.gstGatewaysConfig)); } catch(e) {}
     }
     if (Array.isArray(importedObj.certificatesList)) setCertificatesList(importedObj.certificatesList);
     if (Array.isArray(importedObj.branchesList)) setBranchesList(importedObj.branchesList);
@@ -3709,6 +3821,7 @@ export function AppProvider({ children }) {
       paymentGatewaysConfig, savePaymentGatewaysConfig,
       notificationGatewaysConfig, saveNotificationGatewaysConfig,
       courierGatewaysConfig, saveCourierGatewaysConfig,
+      gstGatewaysConfig, saveGstGatewaysConfig,
       isCodEnabled, toggleCodEnabled, setIsCodEnabled: toggleCodEnabled,
       isEngineeringUnitEnabled, toggleEngineeringUnit, setIsEngineeringUnitEnabled: toggleEngineeringUnit,
       isTradeSecurityEnabled, toggleTradeSecurity, setIsTradeSecurityEnabled: toggleTradeSecurity,
