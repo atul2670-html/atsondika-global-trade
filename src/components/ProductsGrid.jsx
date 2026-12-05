@@ -64,16 +64,18 @@ export default function ProductsGrid() {
   const getProductDisplayPrice = (p) => {
     const usdVal = p.priceUSD ? parseFloat(p.priceUSD) : 0;
     const inrVal = p.localPrice ? parseFloat(p.localPrice) : (p.priceInr ? parseFloat(p.priceInr) : 0);
+    const b2bCurr = p.exportCurrency || 'USD';
+    const localCurr = p.currency || 'INR';
 
     const usdToInrRate = liveRates?.INR || 86.45;
 
     if (tradeMode === 'local') {
-      if (inrVal > 0) return convertPrice ? convertPrice(inrVal, 'INR') : ('₹' + Math.round(inrVal).toLocaleString('en-IN'));
-      if (usdVal > 0) return convertPrice ? convertPrice(usdVal * usdToInrRate, 'INR') : ('₹' + Math.round(usdVal * usdToInrRate).toLocaleString('en-IN'));
+      if (inrVal > 0) return convertPrice ? convertPrice(inrVal, localCurr) : ('₹' + Math.round(inrVal).toLocaleString('en-IN'));
+      if (usdVal > 0) return convertPrice ? convertPrice(usdVal, b2bCurr) : ('₹' + Math.round(usdVal * usdToInrRate).toLocaleString('en-IN'));
       return 'On Request';
     } else {
-      if (usdVal > 0) return convertPrice ? convertPrice(usdVal, 'USD') : ('$' + usdVal);
-      if (inrVal > 0) return convertPrice ? convertPrice(inrVal / usdToInrRate, 'USD') : ('$' + Math.round(inrVal / usdToInrRate));
+      if (usdVal > 0) return convertPrice ? convertPrice(usdVal, b2bCurr) : ('$' + usdVal);
+      if (inrVal > 0) return convertPrice ? convertPrice(inrVal, localCurr) : ('$' + Math.round(inrVal / usdToInrRate));
       return 'On Request';
     }
   };

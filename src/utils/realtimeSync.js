@@ -276,11 +276,11 @@ export async function pushGlobalCloudSync(storeData) {
 
     // 1. Direct High-Speed Cloud Push via REST PATCH
     try {
-      fetch(cloudUrl, {
+      await fetch(cloudUrl, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
-      }).catch(() => {});
+      });
     } catch(e) {}
 
     // 3. Broadcast instantly to all local open tabs and windows
@@ -334,7 +334,8 @@ export function subscribeToGlobalCloudPush(callback) {
               callback(parsed.data);
             } else if (parsed.path && parsed.data !== undefined) {
               const key = parsed.path.replace(/^\//, '');
-              callback({ [key]: parsed.data, updatedAt: Date.now() });
+              const derivedTs = (parsed.data && typeof parsed.data === 'object' && parsed.data.updatedAt) ? Number(parsed.data.updatedAt) : 0;
+              callback({ [key]: parsed.data, updatedAt: derivedTs });
             }
           }
         } catch (e) {}

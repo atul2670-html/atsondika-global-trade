@@ -1377,15 +1377,10 @@ export function AppProvider({ children }) {
     } catch(e) {}
   }, [freightRoutesList]);
 
-  // Save Effects
+  // Save Effects (keep only v8 to prevent 5MB localStorage quota overflow)
   useEffect(() => {
-    try {
-      const sanitized = sanitizeCustomProductsList(customProductsList);
-      localStorage.setItem('custom_added_products_v8', JSON.stringify(sanitized));
-      localStorage.setItem('custom_added_products_master', JSON.stringify(sanitized));
-      localStorage.setItem('custom_added_products_v7', JSON.stringify(sanitized));
-      localStorage.setItem('custom_added_products_v6', JSON.stringify(sanitized));
-    } catch(e) {}
+    const sanitized = sanitizeCustomProductsList(customProductsList);
+    safeLocalStorageSet('custom_added_products_v8', sanitized);
   }, [customProductsList]);
 
   useEffect(() => {
@@ -1440,45 +1435,61 @@ export function AppProvider({ children }) {
   };
   const lastServerUpdate = useRef(getInitialLastUpdate());
   const isSyncing = useRef(false);
+  const syncTimerRef = useRef(null);
   const isInitialCloudLoadComplete = useRef(false);
+  const latestCloudStateRef = useRef({});
 
-  // Sync state to Vercel Serverless Cloud API & Local Network Server
+  // Sync state to Serverless Cloud API & Local Network Server
   const syncToServer = async (overrides = {}) => {
     // Prevent uninitialized initial state from overwriting cloud DB before initial pull completes
     if (!isInitialCloudLoadComplete.current && Object.keys(overrides).length === 0) return;
     try {
-      const now = overrides.updatedAt || Date.now();
+      const now = Math.max(Date.now(), lastServerUpdate.current + 1, Number(overrides.updatedAt) || 0);
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
       isSyncing.current = true;
       lastServerUpdate.current = now;
       try { localStorage.setItem('site_last_updated_at_v1', now.toString()); } catch(e) {}
 
-      const currentCompanies = overrides.companiesList || (
-        (() => {
-          try {
-            const raw = localStorage.getItem('site_company_profiles_v3');
-            return raw ? JSON.parse(raw) : null;
-          } catch(e) { return null; }
-        })()
-      ) || companiesList;
+      // Merge overrides synchronously into latestCloudStateRef so back-to-back calls never send stale data
+      latestCloudStateRef.current = {
+        ...latestCloudStateRef.current,
+        ...overrides
+      };
+      const snap = latestCloudStateRef.current;
 
       const payload = {
-        companiesList: currentCompanies,
-        customProductsList: overrides.customProductsList || customProductsList,
-        photoOverrides: overrides.photoOverrides || photoOverrides,
-        deletedBuiltInIds: overrides.deletedBuiltInIds || deletedBuiltInIds,
-        branchesList: overrides.branchesList || branchesList,
-        certificatesList: overrides.certificatesList || certificatesList,
-        engineeringMachinesList: overrides.engineeringMachinesList || engineeringMachinesList,
-        freightRoutesList: overrides.freightRoutesList || freightRoutesList,
-        customerList: overrides.customerList || customerList,
-        merchantsList: overrides.merchantsList || merchantsList,
-        merchantProductsList: overrides.merchantProductsList || merchantProductsList,
-        heroBanner: overrides.heroBanner || heroBanner,
-        aboutData: overrides.aboutData || aboutData,
-        activeCompanyId: overrides.activeCompanyId || activeCompanyId,
-        isEngineeringUnitEnabled: overrides.isEngineeringUnitEnabled !== undefined ? overrides.isEngineeringUnitEnabled : isEngineeringUnitEnabled,
-        isTradeSecurityEnabled: overrides.isTradeSecurityEnabled !== undefined ? overrides.isTradeSecurityEnabled : isTradeSecurityEnabled,
-        isOemPackagingEnabled: overrides.isOemPackagingEnabled !== undefined ? overrides.isOemPackagingEnabled : isOemPackagingEnabled,
+        companiesList: snap.companiesList,
+        customProductsList: snap.customProductsList,
+        photoOverrides: snap.photoOverrides,
+        deletedBuiltInIds: snap.deletedBuiltInIds,
+        branchesList: snap.branchesList,
+        certificatesList: snap.certificatesList,
+        engineeringMachinesList: snap.engineeringMachinesList,
+        freightRoutesList: snap.freightRoutesList,
+        customerList: snap.customerList,
+        deletedInquiryIds: snap.deletedInquiryIds,
+        merchantsList: snap.merchantsList,
+        merchantProductsList: snap.merchantProductsList,
+        sampleRequestsList: snap.sampleRequestsList,
+        customerOrdersList: snap.customerOrdersList,
+        heroBanner: snap.heroBanner,
+        aboutData: snap.aboutData,
+        activeCompanyId: snap.activeCompanyId,
+        marketTickerList: snap.marketTickerList,
+        adminCommissionRate: snap.adminCommissionRate,
+        forexRiskBuffer: snap.forexRiskBuffer,
+        requireProductApproval: snap.requireProductApproval,
+        paymentGatewaysConfig: snap.paymentGatewaysConfig,
+        notificationGatewaysConfig: snap.notificationGatewaysConfig,
+        courierGatewaysConfig: snap.courierGatewaysConfig,
+        gstGatewaysConfig: snap.gstGatewaysConfig,
+        isCodEnabled: snap.isCodEnabled,
+        isEngineeringUnitEnabled: snap.isEngineeringUnitEnabled,
+        isTradeSecurityEnabled: snap.isTradeSecurityEnabled,
+        isOemPackagingEnabled: snap.isOemPackagingEnabled,
         updatedAt: now
       };
 
@@ -1498,15 +1509,21 @@ export function AppProvider({ children }) {
         }).catch(() => {});
       }
 
-      // 2. AUTOMATED GLOBAL CLOUD SYNC (Primary Cross-Device Cloud Database Backup - Async Fire-and-Forget for 0ms Lightning Speed)
-      pushGlobalCloudSync(payload).catch(() => {});
+      // 2. AUTOMATED GLOBAL CLOUD SYNC (Primary Cross-Device Cloud Database Backup)
+      await pushGlobalCloudSync(payload).catch(() => {});
 
       // 4. Broadcast to all open local browser windows/tabs
-      realtimeEngine.broadcast('PRODUCT_UPDATE', { productName: overrides.productName || 'Export Item' });
+      realtimeEngine.broadcast('PRODUCT_UPDATE', {
+        productId: overrides.productId,
+        productName: overrides.productName || 'Export Item'
+      });
     } catch(e) {
       console.warn('Network sync POST failed:', e);
     } finally {
-      setTimeout(() => { isSyncing.current = false; }, 2500);
+      syncTimerRef.current = setTimeout(() => {
+        isSyncing.current = false;
+        syncTimerRef.current = null;
+      }, 2500);
     }
   };
 
@@ -1669,19 +1686,14 @@ export function AppProvider({ children }) {
                 } else {
                   const existingTime = Number(existing.updatedAt || 0);
                   const serverTime = Number(p.updatedAt || 0);
-                  if (serverTime >= existingTime || p.approvalStatus !== existing.approvalStatus) {
+                  if (serverTime > existingTime || (serverTime === existingTime && p.approvalStatus !== existing.approvalStatus)) {
                     map.set(p.id, { ...existing, ...p });
                   }
                 }
               }
             });
             const merged = sanitizeCustomProductsList(Array.from(map.values()));
-            try {
-              localStorage.setItem('custom_added_products_v8', JSON.stringify(merged));
-              localStorage.setItem('custom_added_products_v7', JSON.stringify(merged));
-              localStorage.setItem('custom_added_products_v6', JSON.stringify(merged));
-              localStorage.setItem('custom_added_products_master', JSON.stringify(merged));
-            } catch(e) {}
+            safeLocalStorageSet('custom_added_products_v8', merged);
             return merged;
           });
         } else if (Array.isArray(data.deletedBuiltInIds) && data.deletedBuiltInIds.length > 0) {
@@ -1791,6 +1803,20 @@ export function AppProvider({ children }) {
           setIsEngineeringUnitEnabled(data.isEngineeringUnitEnabled);
           try { localStorage.setItem('site_engineering_unit_enabled_v1', data.isEngineeringUnitEnabled ? 'true' : 'false'); } catch(e) {}
         }
+        if (Array.isArray(data.marketTickerList)) {
+          setSavedMarketTickerList(data.marketTickerList);
+          try { localStorage.setItem('site_market_ticker_v2', JSON.stringify(data.marketTickerList)); } catch(e) {}
+        }
+        if (data.adminCommissionRate !== undefined && !isNaN(parseFloat(data.adminCommissionRate))) {
+          const r = parseFloat(data.adminCommissionRate);
+          setAdminCommissionRate(r);
+          try { localStorage.setItem('site_admin_commission_rate_v1', String(r)); } catch(e) {}
+        }
+        if (data.forexRiskBuffer !== undefined && !isNaN(parseFloat(data.forexRiskBuffer))) {
+          const b = parseFloat(data.forexRiskBuffer);
+          setForexRiskBuffer(b);
+          try { localStorage.setItem('site_forex_risk_buffer_v1', String(b)); } catch(e) {}
+        }
         isInitialCloudLoadComplete.current = true;
       }
     } catch(e) {}
@@ -1803,7 +1829,9 @@ export function AppProvider({ children }) {
   };
 
   useEffect(() => {
-    const unsubscribe = realtimeEngine.subscribe((event, data) => {
+    const unsubscribe = realtimeEngine.subscribe((event) => {
+      if (!event || isSyncing.current) return;
+      const data = event.payload;
       if (data && data.isEngineeringUnitEnabled !== undefined) {
         const nextBool = typeof data.isEngineeringUnitEnabled === 'boolean'
           ? data.isEngineeringUnitEnabled
@@ -1831,55 +1859,96 @@ export function AppProvider({ children }) {
     };
   }, []);
 
-  // Real-Time Global Microsecond Push Engine (Server-Sent Event Stream + 500ms Poll Heartbeat)
+  // Real-Time Global Microsecond Push Engine (Server-Sent Event Stream + 4s Poll Heartbeat)
   useEffect(() => {
     fetchServerData();
 
     // 1. Millisecond Push Stream Listener (Fires in ~50ms when Admin/Seller makes changes anywhere in the world)
     const unsubPush = subscribeToGlobalCloudPush((pushedData) => {
-      if (pushedData) {
-        const pushedTs = Number(pushedData.updatedAt) || 0;
-        if (pushedTs >= lastServerUpdate.current) {
-          if (pushedTs > 0) lastServerUpdate.current = pushedTs;
-          if (Array.isArray(pushedData.deletedBuiltInIds)) {
-            setDeletedBuiltInIds(pushedData.deletedBuiltInIds);
-            try { localStorage.setItem('deleted_built_in_ids', JSON.stringify(pushedData.deletedBuiltInIds)); } catch(e) {}
-          }
-          if (Array.isArray(pushedData.customProductsList) && (pushedData.customProductsList.length > 0 || Array.isArray(pushedData.deletedBuiltInIds))) {
-            const pushedDeletedSet = new Set(
-              Array.isArray(pushedData.deletedBuiltInIds)
-                ? pushedData.deletedBuiltInIds
-                : JSON.parse(localStorage.getItem('deleted_built_in_ids') || '[]')
-            );
-            const filteredPushProducts = pushedData.customProductsList.filter(p => p && p.id && !pushedDeletedSet.has(p.id));
-            setCustomProductsList(sanitizeCustomProductsList(filteredPushProducts));
-          }
-          if (Array.isArray(pushedData.merchantProductsList) && (pushedData.merchantProductsList.length > 0 || Array.isArray(pushedData.deletedBuiltInIds))) {
-            setMerchantProductsList(pushedData.merchantProductsList);
-          }
-          if (pushedData.heroBanner && typeof pushedData.heroBanner === 'object') {
-            const cleanImg = convertGoogleDriveUrl(pushedData.heroBanner.image || 'images/hero_export_shipping.png');
-            const updatedHero = {
-              ...defaultHeroBanner,
-              ...pushedData.heroBanner,
-              image: cleanImg,
-              updatedAt: pushedTs
-            };
-            setHeroBanner(updatedHero);
-            safeLocalStorageSet('site_hero_banner_v4', updatedHero);
-          }
-          if (pushedData.isEngineeringUnitEnabled !== undefined) {
-            const nextBool = typeof pushedData.isEngineeringUnitEnabled === 'boolean'
-              ? pushedData.isEngineeringUnitEnabled
-              : (pushedData.isEngineeringUnitEnabled === 'true');
-            setIsEngineeringUnitEnabled(nextBool);
-            try {
-              localStorage.setItem('site_engineering_unit_enabled_v1', nextBool ? 'true' : 'false');
-            } catch(e) {}
-          }
-          triggerRealtimeRefresh();
-        }
+      if (!pushedData || isSyncing.current) return;
+      const pushedTs = Number(pushedData.updatedAt) || 0;
+      if (pushedTs > 0 && pushedTs < lastServerUpdate.current) return;
+      if (pushedTs > lastServerUpdate.current) {
+        lastServerUpdate.current = pushedTs;
+        try { localStorage.setItem('site_last_updated_at_v1', pushedTs.toString()); } catch(e) {}
       }
+
+      if (Array.isArray(pushedData.deletedBuiltInIds)) {
+        setDeletedBuiltInIds(pushedData.deletedBuiltInIds);
+        try { localStorage.setItem('deleted_built_in_ids', JSON.stringify(pushedData.deletedBuiltInIds)); } catch(e) {}
+      }
+      if (Array.isArray(pushedData.customProductsList) && (pushedData.customProductsList.length > 0 || Array.isArray(pushedData.deletedBuiltInIds))) {
+        const pushedDeletedSet = new Set(
+          Array.isArray(pushedData.deletedBuiltInIds)
+            ? pushedData.deletedBuiltInIds
+            : JSON.parse(localStorage.getItem('deleted_built_in_ids') || '[]')
+        );
+        setCustomProductsList(prev => {
+          const map = new Map();
+          prev.forEach(p => {
+            if (p && p.id && !pushedDeletedSet.has(p.id)) map.set(p.id, p);
+          });
+          pushedData.customProductsList.forEach(p => {
+            if (!p || !p.id || pushedDeletedSet.has(p.id)) return;
+            const existing = map.get(p.id);
+            if (!existing) {
+              map.set(p.id, p);
+            } else {
+              const existingTime = Number(existing.updatedAt || 0);
+              const serverTime = Number(p.updatedAt || 0);
+              if (serverTime > existingTime || (serverTime === existingTime && p.approvalStatus !== existing.approvalStatus)) {
+                map.set(p.id, { ...existing, ...p });
+              }
+            }
+          });
+          const merged = sanitizeCustomProductsList(Array.from(map.values()));
+          safeLocalStorageSet('custom_added_products_v8', merged);
+          return merged;
+        });
+      }
+      if (Array.isArray(pushedData.merchantProductsList) && (pushedData.merchantProductsList.length > 0 || Array.isArray(pushedData.deletedBuiltInIds))) {
+        setMerchantProductsList(pushedData.merchantProductsList);
+      }
+      if (Array.isArray(pushedData.marketTickerList)) {
+        setSavedMarketTickerList(pushedData.marketTickerList);
+        try { localStorage.setItem('site_market_ticker_v2', JSON.stringify(pushedData.marketTickerList)); } catch(e) {}
+      }
+      if (pushedData.adminCommissionRate !== undefined && !isNaN(parseFloat(pushedData.adminCommissionRate))) {
+        const r = parseFloat(pushedData.adminCommissionRate);
+        setAdminCommissionRate(r);
+        try { localStorage.setItem('site_admin_commission_rate_v1', String(r)); } catch(e) {}
+      }
+      if (pushedData.forexRiskBuffer !== undefined && !isNaN(parseFloat(pushedData.forexRiskBuffer))) {
+        const b = parseFloat(pushedData.forexRiskBuffer);
+        setForexRiskBuffer(b);
+        try { localStorage.setItem('site_forex_risk_buffer_v1', String(b)); } catch(e) {}
+      }
+      if (pushedData.heroBanner && typeof pushedData.heroBanner === 'object') {
+        setHeroBanner(prev => {
+          const localTs = Number(prev?.updatedAt) || 0;
+          if (pushedTs > 0 && pushedTs <= localTs) return prev;
+          const cleanImg = convertGoogleDriveUrl(pushedData.heroBanner.image || prev?.image || 'images/hero_export_shipping.png');
+          const updatedHero = {
+            ...defaultHeroBanner,
+            ...prev,
+            ...pushedData.heroBanner,
+            image: cleanImg,
+            updatedAt: pushedTs || Date.now()
+          };
+          safeLocalStorageSet('site_hero_banner_v4', updatedHero);
+          return updatedHero;
+        });
+      }
+      if (pushedData.isEngineeringUnitEnabled !== undefined) {
+        const nextBool = typeof pushedData.isEngineeringUnitEnabled === 'boolean'
+          ? pushedData.isEngineeringUnitEnabled
+          : (pushedData.isEngineeringUnitEnabled === 'true');
+        setIsEngineeringUnitEnabled(nextBool);
+        try {
+          localStorage.setItem('site_engineering_unit_enabled_v1', nextBool ? 'true' : 'false');
+        } catch(e) {}
+      }
+      triggerRealtimeRefresh();
     });
 
     // 2. Backup poll every 4 seconds to avoid race conditions with in-flight requests
@@ -2317,12 +2386,7 @@ export function AppProvider({ children }) {
       nextProductsList = sanitizeCustomProductsList([...customProductsList, dataToSave]);
     }
     setCustomProductsList(nextProductsList);
-    try {
-      localStorage.setItem('custom_added_products_v8', JSON.stringify(nextProductsList));
-      localStorage.setItem('custom_added_products_v7', JSON.stringify(nextProductsList));
-      localStorage.setItem('custom_added_products_v6', JSON.stringify(nextProductsList));
-      localStorage.setItem('custom_added_products_master', JSON.stringify(nextProductsList));
-    } catch(e) {}
+    safeLocalStorageSet('custom_added_products_v8', nextProductsList);
 
     // Synchronize to merchantProductsList if this product belongs to a merchant
     let nextMerchantProds = merchantProductsList;
@@ -2333,16 +2397,8 @@ export function AppProvider({ children }) {
       try { localStorage.setItem('site_merchant_products_v1', JSON.stringify(nextMerchantProds)); } catch(e) {}
     }
 
-    syncToServer({ customProductsList: nextProductsList, merchantProductsList: nextMerchantProds, deletedBuiltInIds: nextDeletedForSync });
-
-    if (isSellerSubmission) {
-      if (dataToSave.approvalStatus === 'approved') {
-        showLiveToast(`📦 Product "${dataToSave.names?.en || dataToSave.names?.gu || 'Product'}" published & live on website!`, 'success');
-      } else {
-        showLiveToast(`📦 Product "${dataToSave.names?.en || dataToSave.names?.gu || 'Product'}" submitted! Sent for Admin Approval ⏳`, 'info');
-      }
-    }
-    // Auto-sync Sub-Product Rate (4 Columns: Name, HSN, B2B Rate, B2C Rate) to savedMarketTickerList
+    // Auto-sync Sub-Product Rate (4 Columns: Name, HSN, B2B Rate, B2C Rate) BEFORE single atomic cloud sync
+    let nextTickerList = savedMarketTickerList;
     if (dataToSave.isSub !== false) {
       try {
         const pName = dataToSave.names?.[currentLang] || dataToSave.names?.gu || dataToSave.names?.en || dataToSave.name || dataToSave.code || 'Product';
@@ -2364,11 +2420,35 @@ export function AppProvider({ children }) {
 
         const prevList = Array.isArray(savedMarketTickerList) ? savedMarketTickerList : [];
         const existsIdx = prevList.findIndex(item => item && (item.productId === dataToSave.id || item.id === `t_prod_${dataToSave.id}`));
-        const updatedTicker = existsIdx >= 0
+        nextTickerList = existsIdx >= 0
           ? prevList.map((item, i) => i === existsIdx ? { ...item, ...tickerItemToSave } : item)
           : [...prevList, tickerItemToSave];
-        saveMarketTickerList(updatedTicker);
+        setSavedMarketTickerList(nextTickerList);
+        try {
+          localStorage.setItem('site_market_ticker_v2', JSON.stringify(nextTickerList));
+          localStorage.setItem('site_market_ticker_v1', JSON.stringify(nextTickerList));
+        } catch(e) {}
       } catch(e) {}
+    }
+
+    // Single atomic syncToServer call so ticker & product never race or overwrite each other!
+    syncToServer({
+      customProductsList: nextProductsList,
+      merchantProductsList: nextMerchantProds,
+      photoOverrides: updatedPhotoOverrides,
+      deletedBuiltInIds: nextDeletedForSync,
+      marketTickerList: nextTickerList,
+      productId: dataToSave.id,
+      productName: dataToSave.names?.en || dataToSave.names?.gu || dataToSave.name || 'Product',
+      updatedAt: dataToSave.updatedAt
+    });
+
+    if (isSellerSubmission) {
+      if (dataToSave.approvalStatus === 'approved') {
+        showLiveToast(`📦 Product "${dataToSave.names?.en || dataToSave.names?.gu || 'Product'}" published & live on website!`, 'success');
+      } else {
+        showLiveToast(`📦 Product "${dataToSave.names?.en || dataToSave.names?.gu || 'Product'}" submitted! Sent for Admin Approval ⏳`, 'info');
+      }
     }
 
     // Switch current view category to the newly created category so user sees it instantly!
@@ -3773,6 +3853,39 @@ export function AppProvider({ children }) {
       };
     }
   }, [isEngineeringUnitEnabled]);
+
+  // Keep latestCloudStateRef synchronized on every render after all state hooks are initialized
+  latestCloudStateRef.current = {
+    companiesList,
+    customProductsList,
+    photoOverrides,
+    deletedBuiltInIds,
+    branchesList,
+    certificatesList,
+    engineeringMachinesList,
+    freightRoutesList,
+    customerList,
+    deletedInquiryIds,
+    merchantsList,
+    merchantProductsList,
+    sampleRequestsList,
+    customerOrdersList,
+    heroBanner,
+    aboutData,
+    activeCompanyId,
+    marketTickerList: savedMarketTickerList,
+    adminCommissionRate,
+    forexRiskBuffer,
+    requireProductApproval,
+    paymentGatewaysConfig,
+    notificationGatewaysConfig,
+    courierGatewaysConfig,
+    gstGatewaysConfig,
+    isCodEnabled,
+    isEngineeringUnitEnabled,
+    isTradeSecurityEnabled,
+    isOemPackagingEnabled
+  };
 
   return (
     <AppContext.Provider value={{
